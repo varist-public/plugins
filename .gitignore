@@ -1,0 +1,19 @@
+# Claude Code local configuration
+.claude/*
+!.claude/settings.json
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Test and tool output
+*.log
+*.tmp
