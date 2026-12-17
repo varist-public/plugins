@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import subprocess
 import sys
 from pathlib import Path
+from types import ModuleType
 from typing import Any
 
 SCRIPT = (
@@ -16,14 +18,26 @@ SCRIPT = (
     / "varist_skill_scan.py"
 )
 
-# Prints the SHA-256 of a skill as the script packs it (the key of its verdict cache).
-SHA_OF_PACK = """
-import hashlib, importlib.util, sys
+# Loads the script as a module named vss, from the path in sys.argv[1].
+LOAD = """
+import importlib.util, sys
 spec = importlib.util.spec_from_file_location("vss", sys.argv[1])
 vss = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(vss)
-print(hashlib.sha256(vss.pack(sys.argv[2])).hexdigest())
 """
+# Prints the SHA-256 of a skill as the script packs it (the key of its verdict cache).
+SHA_OF_PACK = LOAD + "print(vss.fingerprint(sys.argv[2]))\n"
+
+
+def load_script() -> ModuleType:
+    """The script, loaded in this process so its functions can be called directly.
+    Its top-level code runs here too: it sets sys.excepthook to its crash reply, which
+    only answers when sys.argv names a hook mode, and pytest's never does."""
+    spec = importlib.util.spec_from_file_location("vss", SCRIPT)
+    assert spec and spec.loader
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
 def run(

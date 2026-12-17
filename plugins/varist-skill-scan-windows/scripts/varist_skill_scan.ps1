@@ -67,10 +67,9 @@ $WAIT = if ($env:VARIST_SKILL_SCAN_WAIT) { [int]$env:VARIST_SKILL_SCAN_WAIT } el
 $HDE_WAIT = 15  # known threats answer in seconds, so hooks wait for that step
 $POLICY = @{ malicious = 'block'; suspicious = 'ask'; pua = 'ask'; clean = 'allow'; unknown = 'ask' }
 $ROOT = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..')).TrimEnd('\')
-$SKIP = @('.git', '__pycache__', 'node_modules', '.venv')
 $SCAN_ALL = $env:VARIST_SKILL_SCAN_ALL -eq '1'
 $MAX_PER_RUN = 100
-$MAX_BYTES = 20000000
+$MAX_BYTES = 20000000  # the most file content read for one skill or plugin
 $PARALLEL = if ($env:VARIST_SKILL_SCAN_PARALLEL) { [int]$env:VARIST_SKILL_SCAN_PARALLEL } else { 4 }
 $PSEXE = Join-Path $PSHOME 'powershell.exe'
 $NOKEY = 'no Varist API key: in Claude Code run /plugin, open varist-skill-scan-windows under Installed, choose Configure and enter your key (get one at console.varist.io: create an account, then Settings, API keys)'
@@ -182,31 +181,82 @@ function Append-Line($f, $line) { Ensure-Dir; [IO.File]::AppendAllText($f, $line
 function Worker-Log($line) { try { Append-Line $WORKER_LOG $line } catch {} }
 
 # ---------- packing ----------
-function Collect-Files($dir, $base, $list) {
-    foreach ($fi in (Get-ChildItem -LiteralPath $dir -File -Force | Sort-Object Name)) {
-        $rel = $fi.FullName.Substring($base.Length).TrimStart('\', '/') -replace '\\', '/'
-        $list.Add(@{ Name = $rel; Path = $fi.FullName })
+function Is-Link($item) {
+    # A symbolic link or a junction. Other reparse points (such as OneDrive placeholders)
+    # hold real content and are read as usual. The attribute test first spares the
+    # LinkType lookup on ordinary files.
+    return ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -and ("$($item.LinkType)" -in @('SymbolicLink', 'Junction'))
+}
+function Collect-Files($dir, $base, $list, $top) {
+    # Every file under $dir, hidden and tool folders too: a folder's files first, then its
+    # subfolders, by name (the order the hash depends on). A link or junction is never
+    # followed: it goes in as an entry holding its target, and one that leads out of $top
+    # (the folder being packed) makes the skill unchecked, as what it points to would not
+    # be checked with it.
+    try { $items = @(Get-ChildItem -LiteralPath $dir -Force | Sort-Object Name) }
+    catch { throw (Unchecked-Error "a folder could not be read ($($_.Exception.Message))") }
+    foreach ($it in $items) {
+        if (-not (Is-Link $it) -and $it.PSIsContainer) { continue }
+        $rel = $it.FullName.Substring($base.Length).TrimStart('\', '/') -replace '\\', '/'
+        if (Is-Link $it) {
+            $target = "$(@($it.Target) -join ';')"
+            if (-not $target) { throw (Unchecked-Error "a link's target could not be read ($(Safe-Name $rel))") }
+            $to = $target -replace '^\\\?\?\\UNC\\', '\\' -replace '^\\\?\?\\', ''  # an NT path, as a junction may give
+            if (-not [IO.Path]::IsPathRooted($to)) { $to = Join-Path (Split-Path $it.FullName -Parent) $to }
+            $to = [IO.Path]::GetFullPath($to)
+            if ($to -ne $top -and -not $to.StartsWith($top + '\', [StringComparison]::OrdinalIgnoreCase)) { throw (Unchecked-Error "a link leads out of it ($(Safe-Name $rel))") }
+            $list.Add(@{ Name = $rel; Link = $target })
+        } else {
+            $list.Add(@{ Name = $rel; Path = $it.FullName; Length = $it.Length })
+        }
     }
-    foreach ($d in (Get-ChildItem -LiteralPath $dir -Directory -Force | Where-Object { $SKIP -notcontains $_.Name } | Sort-Object Name)) {
-        Collect-Files $d.FullName $base $list
+    foreach ($it in $items) {
+        if ($it.PSIsContainer -and -not (Is-Link $it)) { Collect-Files $it.FullName $base $list $top }
     }
 }
+function Read-Capped($path, [long]$room) {
+    # At most $room + 1 bytes of a file, so a caller can tell when the cap is passed.
+    $fs = [IO.File]::OpenRead($path)
+    try { return , ([IO.BinaryReader]::new($fs)).ReadBytes([int][Math]::Min($fs.Length, $room + 1)) } finally { $fs.Dispose() }
+}
+function Unchecked-Error([string]$why) {
+    # A skill or plugin that cannot be packed whole, so it is not checked: the hooks ask.
+    return [IO.InvalidDataException]::new($why)
+}
+function Too-Big { return Unchecked-Error "over $([int]($MAX_BYTES / 1000000)) MB, too big to check" }
 function Pack([string]$path) {
-    # Zip a skill folder in memory with fixed timestamps and '/' separators, so the hash only changes with the content.
-    if ($path.ToLower().EndsWith('.zip')) { return , [IO.File]::ReadAllBytes($path) }
+    # Zip a skill folder in memory with fixed timestamps and '/' separators, so the hash only
+    # changes with the content. Throws Too-Big, before reading, when the files add up to
+    # more than $MAX_BYTES, and Unchecked-Error for a link out of the skill.
+    if ($path.ToLower().EndsWith('.zip')) {
+        $data = Read-Capped $path $MAX_BYTES
+        if ($data.Length -gt $MAX_BYTES) { throw (Too-Big) }
+        return , $data
+    }
     $path = [IO.Path]::GetFullPath($path).TrimEnd('\', '/')
     $base = Split-Path $path -Parent
     $files = [Collections.Generic.List[object]]::new()
-    Collect-Files $path $base $files
+    Collect-Files $path $base $files $path
+    $sum = [long]0; foreach ($f in $files) { if ($f.ContainsKey('Path')) { $sum += $f.Length } }
+    if ($sum -gt $MAX_BYTES) { throw (Too-Big) }
     $ms = [IO.MemoryStream]::new()
     $zip = [IO.Compression.ZipArchive]::new($ms, [IO.Compression.ZipArchiveMode]::Create, $true)
-    foreach ($f in $files) {
-        $e = $zip.CreateEntry($f.Name, [IO.Compression.CompressionLevel]::Optimal)
-        $e.LastWriteTime = [DateTimeOffset]::new(2026, 1, 1, 0, 0, 0, [TimeSpan]::Zero)
-        $bytes = [IO.File]::ReadAllBytes($f.Path)
-        $s = $e.Open(); $s.Write($bytes, 0, $bytes.Length); $s.Dispose()
-    }
-    $zip.Dispose()
+    $total = [long]0
+    try {
+        foreach ($f in $files) {
+            $e = $zip.CreateEntry($f.Name, [IO.Compression.CompressionLevel]::Optimal)
+            $e.LastWriteTime = [DateTimeOffset]::new(2026, 1, 1, 0, 0, 0, [TimeSpan]::Zero)
+            if ($f.ContainsKey('Link')) {
+                $bytes = [Text.Encoding]::UTF8.GetBytes($f.Link)
+                try { $e.ExternalAttributes = 0xA1FF0000 } catch {}  # a Unix symbolic link, where .NET allows it
+            } else {
+                $bytes = Read-Capped $f.Path ($MAX_BYTES - $total)  # a file may grow after the sum
+                $total += $bytes.Length
+                if ($total -gt $MAX_BYTES) { throw (Too-Big) }
+            }
+            $s = $e.Open(); $s.Write($bytes, 0, $bytes.Length); $s.Dispose()
+        }
+    } finally { $zip.Dispose() }
     return , $ms.ToArray()
 }
 function Sha256Hex([byte[]]$b) {
@@ -454,12 +504,13 @@ function Installed {
     }
     return @($out.Keys | Sort-Object)
 }
-function Fingerprint($d) { $data = Pack $d; return @((Sha256Hex $data), $data.Length) }
+function Fingerprint($d) { return Sha256Hex (Pack $d) }  # throws as Pack does
 function Unscanned {
     $cache = Load-Json $CACHE; $todo = @()
     foreach ($d in (Installed)) {
-        try { $fp = Fingerprint $d } catch { continue }
-        if (-not (Under-Root $d) -and -not $cache.ContainsKey($fp[0]) -and $fp[1] -le $MAX_BYTES) { $todo += $d }
+        if (Under-Root $d) { continue }
+        try { $sha = Fingerprint $d } catch { continue }  # too big too: session start names those
+        if (-not $cache.ContainsKey($sha)) { $todo += $d }
     }
     return , $todo
 }
@@ -718,16 +769,17 @@ function Session-Start {
     $cache = Load-Json $CACHE
     $first = -not (Test-Path -LiteralPath $BASELINE)
     $base = if ($first -or $SCAN_ALL) { @{} } else { Load-Json $BASELINE }
-    $todo = @(); $bad = @()
+    $todo = @(); $bad = @(); $big = @()
     foreach ($d in (Installed)) {
         if (Under-Root $d) { continue }
-        try { $fp = Fingerprint $d } catch { continue }
-        $sha = $fp[0]
+        try { $sha = Fingerprint $d }
+        catch [IO.InvalidDataException] { $big += "$(Safe-Name (Label $d)) ($(Flat $_.Exception.Message 120))"; continue }
+        catch { continue }
         if ($cache[$sha] -is [hashtable]) {
             if ((Policy $cache[$sha].verdict) -eq 'block') { $bad += (Safe-Name (Label $d)) }
         } elseif ($first -and -not $SCAN_ALL) {
             $base[$sha] = $d  # already installed at setup: checked on first use or on request
-        } elseif (-not $base.ContainsKey($sha) -and $fp[1] -le $MAX_BYTES) {
+        } elseif (-not $base.ContainsKey($sha)) {
             $todo += $d
         }
     }
@@ -739,6 +791,7 @@ function Session-Start {
         $msg += "Varist Skill Scan is new here: $($base.Count) skill(s)/plugin(s) already installed have not been checked; each is checked when first used. Tell the user once, in one line, that they can say 'scan my skills' to check them all in the background now (it never blocks them)."
     }
     if ($bad.Count) { $msg += 'Varist Skill Scan: these installed skills/plugins were found malicious and are blocked; do not use, read or follow them: ' + (($bad | Sort-Object -Unique) -join ', ') + '.' }
+    if ($big.Count) { $msg += "Varist Skill Scan could not check these installed skills/plugins: " + (($big | Sort-Object -Unique) -join '; ') + '. Tell the user; using one of them will ask first.' }
     if ($todo.Count -and -not $nokey) {
         $m = "Varist Skill Scan: checking $([Math]::Min($todo.Count, $MAX_PER_RUN)) skill(s)/plugin(s) without a verdict in the background"
         $m += $(if ($todo.Count -gt $MAX_PER_RUN) { " ($($todo.Count - $MAX_PER_RUN) more next session)." } else { '.' })
@@ -820,7 +873,7 @@ switch ($Mode) {
         exit 0
     }
     'finish' {
-        $sha = Sha256Hex (Pack $Rest[0])
+        $sha = Fingerprint $Rest[0]
         if ((Load-Json $PENDING).ContainsKey($sha)) { Set-Pending $sha @{ worker = (Now) } }
         Alert (Scan $Rest[0] $true 900)
         exit 0
