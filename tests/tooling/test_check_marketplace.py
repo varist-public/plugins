@@ -6,7 +6,8 @@ import json
 from pathlib import Path
 from typing import Any
 
-from check_marketplace import check
+import pytest
+from check_marketplace import check, main
 
 GROUPS = [("scan", "scan-windows")]
 
@@ -53,7 +54,7 @@ def test_version_on_marketplace_entry(tmp_path: Path) -> None:
 
 
 def test_manifest_name_differs_from_entry(tmp_path: Path) -> None:
-    write_repo(tmp_path, [entry("tool")], {"tool": {"name": "other"}})
+    write_repo(tmp_path, [entry("tool")], {"tool": {"name": "other", "version": "1.0"}})
     assert check(tmp_path, GROUPS) == ["tool: plugin.json names the plugin 'other'"]
 
 
@@ -118,5 +119,40 @@ def test_matching_release_group_passes(tmp_path: Path) -> None:
     assert check(tmp_path, GROUPS) == []
 
 
+def test_missing_version_in_manifest(tmp_path: Path) -> None:
+    write_repo(tmp_path, [entry("tool")], {"tool": {"name": "tool"}})
+    assert check(tmp_path, GROUPS) == ["tool: plugin.json has no version"]
+
+
+def test_release_group_member_with_bad_source_reports_only_the_source(
+    tmp_path: Path,
+) -> None:
+    write_repo(
+        tmp_path,
+        [{"name": "scan", "source": "./elsewhere"}, entry("scan-windows")],
+        {"scan-windows": {"name": "scan-windows", "version": "0.3.0"}},
+    )
+    assert check(tmp_path, GROUPS) == [
+        "scan: source must be ./plugins/scan, not './elsewhere'"
+    ]
+
+
 def test_missing_marketplace(tmp_path: Path) -> None:
     assert check(tmp_path, GROUPS) == [".claude-plugin/marketplace.json not found"]
+
+
+def test_main_reports_problems_and_exits_1(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    assert main() == 1
+    assert capsys.readouterr().err == ".claude-plugin/marketplace.json not found\n"
+
+
+def test_main_exits_0_when_clean(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    write_repo(tmp_path, [], {})
+    monkeypatch.chdir(tmp_path)
+    assert main() == 0
+    assert capsys.readouterr().err == ""

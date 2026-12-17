@@ -2,7 +2,7 @@
 
 - Every marketplace entry points at ``./plugins/<name>`` and that folder holds a
   ``.claude-plugin/plugin.json`` with the same ``name``.
-- Marketplace entries carry no ``version``: it lives in ``plugin.json`` only.
+- ``version`` is set in ``plugin.json``, never on the marketplace entry.
 - Every folder under ``plugins/`` is listed in the marketplace.
 - The plugins of one release group (``RELEASE_GROUPS``) are listed together and
   carry the same version, because they are one product released together.
@@ -38,11 +38,12 @@ def check(
     marketplace = json.loads(marketplace_path.read_text(encoding="utf-8"))
 
     problems: list[str] = []
-    versions: dict[str, str | None] = {}
+    listed: set[str] = set()
+    versions: dict[str, str] = {}  # only plugins whose plugin.json loaded
 
     for entry in marketplace.get("plugins", []):
         name = entry["name"]
-        versions[name] = None
+        listed.add(name)
         if "version" in entry:
             problems.append(f"{name}: set version in plugin.json, not the marketplace")
         expected_source = f"./plugins/{name}"
@@ -62,20 +63,23 @@ def check(
             problems.append(
                 f"{name}: plugin.json names the plugin {manifest.get('name')!r}"
             )
-        versions[name] = manifest.get("version")
+        version = manifest.get("version")
+        if version is None:
+            problems.append(f"{name}: plugin.json has no version")
+        else:
+            versions[name] = version
 
     for group in release_groups:
-        listed = [name for name in group if name in versions]
-        if not listed:
+        if not any(name in listed for name in group):
             continue
-        missing = [name for name in group if name not in versions]
+        missing = [name for name in group if name not in listed]
         if missing:
             problems.append(
                 f"release group {', '.join(group)}: {', '.join(missing)} not listed"
             )
-        group_versions = {versions[name] for name in listed}
-        if len(group_versions) > 1:
-            found = ", ".join(f"{name} {versions[name]}" for name in listed)
+        loaded = [name for name in group if name in versions]
+        if len({versions[name] for name in loaded}) > 1:
+            found = ", ".join(f"{name} {versions[name]}" for name in loaded)
             problems.append(
                 f"release group {', '.join(group)}: versions differ ({found})"
             )
@@ -83,7 +87,7 @@ def check(
     plugins_dir = root / "plugins"
     if plugins_dir.is_dir():
         for folder in sorted(p for p in plugins_dir.iterdir() if p.is_dir()):
-            if folder.name not in versions:
+            if folder.name not in listed:
                 problems.append(
                     f"plugins/{folder.name} is not listed in the marketplace"
                 )
