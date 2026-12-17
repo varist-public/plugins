@@ -16,7 +16,8 @@ Then install a plugin from it with `/plugin install <plugin>@varist`.
 
 | Plugin | What it does | Platforms |
 |---|---|---|
-| | No plugins published yet. | |
+| [`varist-skill-scan`](plugins/varist-skill-scan) | Checks agent skills and plugins for malware before Claude Code uses them. | macOS |
+| [`varist-skill-scan-windows`](plugins/varist-skill-scan-windows) | The same, built on the PowerShell that comes with Windows. | Windows |
 
 ## Contributing and security
 

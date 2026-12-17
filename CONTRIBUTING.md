@@ -50,7 +50,7 @@ Releases are tag-driven, one tag per plugin, in the form `{plugin}--v{version}`
    claude plugin tag plugins/<name> --push
    ```
 
-Plugins that make up one product (such as the macOS/Linux and Windows builds of
+Plugins that make up one product (such as the macOS and Windows builds of
 Varist Skill Scan) form a release group: they carry the same version and are
 tagged together on the same commit, one `claude plugin tag` per plugin.
 

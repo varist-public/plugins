@@ -14,7 +14,7 @@ systems, and never commit malware samples or their content.
 - `.claude-plugin/marketplace.json`: one entry per plugin, `"source": "./plugins/<name>"`.
 - `plugins/<name>/`: `.claude-plugin/plugin.json`, `hooks/`, `skills/`, `scripts/`,
   `README.md`, `CHANGELOG.md`.
-- Varist Skill Scan ships as two plugins, `varist-skill-scan` (macOS and Linux,
+- Varist Skill Scan ships as two plugins, `varist-skill-scan` (macOS; Linux untested;
   Python, stdlib only, Python 3.9+) and `varist-skill-scan-windows` (Windows
   PowerShell 5.1, nothing to install). They are one product: same version, same
   behaviour, released together.
