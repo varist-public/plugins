@@ -9,14 +9,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-
-SCRIPT = (
-    Path(__file__).resolve().parents[2]
-    / "plugins"
-    / "varist-skill-scan"
-    / "scripts"
-    / "varist_skill_scan.py"
-)
+from hook_runner import SCRIPT, reply, run
 
 # Prints the SHA-256 of a skill as the script packs it (the key of its verdict cache).
 SHA_OF_PACK = """
@@ -26,32 +19,6 @@ vss = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(vss)
 print(hashlib.sha256(vss.pack(sys.argv[2])).hexdigest())
 """
-
-
-def run(
-    mode: str,
-    event: dict[str, Any] | str,
-    state_dir: Path,
-    home: Path,
-    **env: str,
-) -> subprocess.CompletedProcess[str]:
-    """Run one hook as run.sh does. A str event is sent as it is."""
-    return subprocess.run(
-        [sys.executable, "-I", str(SCRIPT), mode],
-        input=event if isinstance(event, str) else json.dumps(event),
-        capture_output=True,
-        text=True,
-        env={"HOME": str(home), "VARIST_SKILL_SCAN_DIR": str(state_dir), **env},
-        timeout=60,
-    )
-
-
-def reply(proc: subprocess.CompletedProcess[str], event_name: str) -> dict[str, Any]:
-    """Check the hook exited 0 for the given event and return its hookSpecificOutput."""
-    assert proc.returncode == 0, proc.stderr
-    out: dict[str, Any] = json.loads(proc.stdout)["hookSpecificOutput"]
-    assert out["hookEventName"] == event_name
-    return out
 
 
 @pytest.fixture

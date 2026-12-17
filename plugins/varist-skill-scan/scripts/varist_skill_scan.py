@@ -124,8 +124,10 @@ def label(path):
 
 
 def _under_root(p):
-    """Is p inside this plugin (never scan ourselves)? Case- and separator-insensitive on Windows."""
-    return os.path.normcase(os.path.realpath(p)).startswith(os.path.normcase(ROOT))
+    """Is p this plugin or inside it (never scan ourselves)? Case- and separator-insensitive
+    on Windows. Whole path segments only: a sibling such as '<root>-extra' is not inside."""
+    p, root = os.path.normcase(os.path.realpath(p)), os.path.normcase(ROOT)
+    return p == root or p.startswith(root + os.sep)
 
 
 def key():

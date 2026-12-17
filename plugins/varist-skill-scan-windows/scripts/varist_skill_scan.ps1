@@ -81,8 +81,10 @@ function Policy($v) { if ($v -and $POLICY.ContainsKey("$v")) { return $POLICY["$
 function Q([string]$s) { return '"' + $s + '"' }
 function Ensure-Dir { if (-not (Test-Path -LiteralPath $DIR)) { New-Item -ItemType Directory -Force -Path $DIR | Out-Null } }
 function Under-Root($p) {
-    try { $f = [IO.Path]::GetFullPath($p) } catch { return $false }
-    return $f.StartsWith($ROOT, [StringComparison]::OrdinalIgnoreCase)
+    # Whole path segments only: a sibling such as '<root>-extra' is not inside.
+    try { $f = [IO.Path]::GetFullPath($p).TrimEnd('\') } catch { return $false }
+    return $f.Equals($ROOT, [StringComparison]::OrdinalIgnoreCase) -or
+        $f.StartsWith($ROOT + '\', [StringComparison]::OrdinalIgnoreCase)
 }
 function Label([string]$path) {
     # A name people recognise: 'plugin:skill' or 'plugin' for plugin content (the folder there is a version or hash).
