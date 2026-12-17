@@ -19,31 +19,40 @@ The repository uses OneFlow on `main`:
   the branch is deleted after the merge.
 - Commit messages follow [Conventional Commits](https://www.conventionalcommits.org/).
 
-Before opening a pull request, run:
+Before opening a pull request, run the same checks as CI (CI also runs the tests
+on Python 3.9 and on macOS):
 
 ```
+uv sync --locked
+uv run ruff format --check .
+uv run ruff check .
+uv run mypy
+uv run pytest
 claude plugin validate .
+uv run python scripts/check_marketplace.py
 ```
+
+`scripts/check_marketplace.py` adds rules that `claude plugin validate` does not
+have: each entry points at `./plugins/<name>` with a matching `plugin.json`,
+`version` is set in `plugin.json` only, every plugin folder is listed, and the
+plugins of one release group (listed in the script) carry the same version.
 
 ## Releases
 
 Releases are tag-driven, one tag per plugin, in the form `{plugin}--v{version}`
 (for example `varist-skill-scan--v0.3.0`). A release:
 
-1. Sets the new `version` in the plugin's `plugin.json` and its marketplace entry,
-   and adds a `CHANGELOG.md` entry, in a pull request.
+1. Sets the new `version` in the plugin's `plugin.json` (never in the marketplace
+   entry) and adds a `CHANGELOG.md` entry, in a pull request.
 2. After the merge, tags the merge commit from `main`:
 
    ```
    claude plugin tag plugins/<name> --push
    ```
 
-   The command checks that `plugin.json` and the marketplace entry agree before it
-   tags.
-
 Plugins that make up one product (such as the macOS/Linux and Windows builds of
-Varist Skill Scan) carry the same version and are tagged together on the same
-commit.
+Varist Skill Scan) form a release group: they carry the same version and are
+tagged together on the same commit, one `claude plugin tag` per plugin.
 
 ## Licence
 
