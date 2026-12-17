@@ -32,6 +32,10 @@ claude plugin validate .
 uv run python scripts/check_marketplace.py
 ```
 
+Tests for the Windows build are Pester 5 tests in `tests/powershell/`. CI runs them under
+Windows PowerShell 5.1; on Windows, run them locally with
+`Invoke-Pester -Path tests/powershell`.
+
 `scripts/check_marketplace.py` adds rules that `claude plugin validate` does not
 have: each entry points at `./plugins/<name>` with a matching `plugin.json`,
 `version` is set in `plugin.json` only, every plugin folder is listed, and the

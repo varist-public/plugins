@@ -11,16 +11,39 @@
 # The API key comes from Claude Code (CLAUDE_PLUGIN_OPTION_API_KEY) and is never written to disk.
 
 $ErrorActionPreference = 'Stop'
-try { [Console]::InputEncoding = [Text.UTF8Encoding]::new($false) } catch {}
-try { [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false) } catch {}
-[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-Add-Type -AssemblyName System.IO.Compression
-Add-Type -AssemblyName System.Net.Http
 
 $Arg0 = if ($args.Count -gt 0) { [string]$args[0] } else { '' }
 $Mode = ''
 if ($args.Count -gt 0) { $Mode = ([string]$args[0]).TrimStart('-') }
 $Rest = @($args | Select-Object -Skip 1)
+
+# Answer an unexpected error like an API error: an uncaught error exits 1, which Claude Code
+# treats as non-blocking, so without this the skill would run unchecked. A trap covers the
+# whole script, so it uses no function defined further down.
+trap {
+    $hookEvent = @{ 'hook' = 'PreToolUse'; 'session-start' = 'SessionStart'; 'prompt' = 'UserPromptSubmit'; 'post' = 'PostToolUse' }[$Mode]
+    if (-not $hookEvent) { break }
+    [Console]::Error.WriteLine(($_ | Out-String))  # shown in the transcript, not to Claude
+    $err = $_.Exception.GetType().Name  # only the type: the message can carry skill names or paths
+    if ($hookEvent -eq 'PreToolUse') {
+        $o = @{ hookEventName = $hookEvent; permissionDecision = 'ask'; permissionDecisionReason = "Varist Skill Scan could not check this skill ($err). Allow only if you trust it." }
+    } elseif ($hookEvent -eq 'SessionStart') {
+        $o = @{ hookEventName = $hookEvent; additionalContext = "Varist Skill Scan could not check installed skills at startup ($err). Tell the user this once." }
+    } elseif ($hookEvent -eq 'UserPromptSubmit') {
+        $o = @{ hookEventName = $hookEvent; additionalContext = "Varist Skill Scan could not check skills here ($err). Before following a skill started now, tell the user it was not checked." }
+    } else {
+        # PostToolUse runs after the tool: only delivery of background results failed.
+        $o = @{ hookEventName = $hookEvent; additionalContext = "Varist Skill Scan could not deliver its background results here ($err). Tell the user that a finished check may not have been reported." }
+    }
+    [Console]::Out.Write((ConvertTo-Json @{ hookSpecificOutput = $o } -Depth 4 -Compress)); [Console]::Out.Flush()
+    exit 0
+}
+
+try { [Console]::InputEncoding = [Text.UTF8Encoding]::new($false) } catch {}
+try { [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false) } catch {}
+[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+Add-Type -AssemblyName System.IO.Compression
+Add-Type -AssemblyName System.Net.Http
 
 function First-Value($values) {
     foreach ($x in $values) { if ($x -and "$x".Trim()) { return "$x".Trim() } }
@@ -118,8 +141,11 @@ function Save-Json($f, $h) {
 function To-Json($o) { return (ConvertTo-Json $o -Depth 8 -Compress) }
 function Out-Json($o) { [Console]::Out.Write((To-Json $o)); [Console]::Out.Flush() }
 function Read-Event {
-    try { $raw = [Console]::In.ReadToEnd(); if ($raw.Trim()) { return ConvertTo-Hash ($raw | ConvertFrom-Json) } } catch {}
-    return @{}
+    # An event that is empty, cannot be read or is not a JSON object is an unexpected error,
+    # which the trap answers: read as empty, it would let the skill run unchecked.
+    $ev = ConvertTo-Hash ([Console]::In.ReadToEnd() | ConvertFrom-Json)
+    if ($ev -isnot [hashtable]) { throw 'The hook event is not a JSON object.' }
+    return $ev
 }
 function Append-Line($f, $line) { Ensure-Dir; [IO.File]::AppendAllText($f, $line + "`r`n", [Text.UTF8Encoding]::new($false)) }
 function Worker-Log($line) { try { Append-Line $WORKER_LOG $line } catch {} }
@@ -516,7 +542,7 @@ function Alert-Lines($done) {
 }
 function Post-Hook {
     # PostToolUse (Skill): give Claude the verdict, and deliver background results during a long turn.
-    $ev = Read-Event
+    try { $ev = Read-Event } catch { $ev = @{} }  # runs after the tool: an unreadable event stops nothing
     $l = Alert-Lines (Take-Alerts)
     $warn = @($l.warn); $shown = @($l.shown)
     $n = "$($ev.tool_input.skill)"
@@ -562,8 +588,9 @@ function Hook {
         exit 2
     }
     if ($r.action -eq 'ask') {
-        Out-Json @{ hookSpecificOutput = @{ hookEventName = 'PreToolUse'; permissionDecision = 'ask'; permissionDecisionReason = "$tag. Review before using skill '$n'." } }
+        # Tell first: a failure after the reply was written would add a second reply.
         Tell $n "$tag for skill '$n'. The user chose to allow it after review."
+        Out-Json @{ hookSpecificOutput = @{ hookEventName = 'PreToolUse'; permissionDecision = 'ask'; permissionDecisionReason = "$tag. Review before using skill '$n'." } }
         exit 0
     }
     Tell $n "$tag for skill '$n': checked and allowed."
@@ -572,7 +599,7 @@ function Hook {
 }
 
 function Session-Start {
-    $null = Read-Event
+    try { $null = Read-Event } catch {}  # the event is not used
     Ensure-Dir
     $nokey = -not (Has-Key)
     $cache = Load-Json $CACHE

@@ -23,6 +23,48 @@ import urllib.request
 import zipfile
 import uuid
 
+
+def crash_reply(etype, value, tb):
+    """Answer an unexpected error in a hook like an API error. Installed before any other
+    code runs, so it also covers settings read at load time: an uncaught error exits 1,
+    which Claude Code treats as non-blocking, and the skill would run unchecked."""
+    mode = sys.argv[1] if len(sys.argv) == 2 else ""
+    events = {
+        "--hook": "PreToolUse",
+        "--session-start": "SessionStart",
+        "--prompt": "UserPromptSubmit",
+        "--post": "PostToolUse",
+    }
+    sys.__excepthook__(
+        etype, value, tb
+    )  # stderr: shown in the transcript, not to Claude
+    if mode not in events:
+        return
+    err = etype.__name__  # only the type: the message can carry skill names or paths
+    out = {"hookEventName": events[mode]}
+    if mode == "--hook":
+        out["permissionDecision"] = "ask"
+        out["permissionDecisionReason"] = (
+            f"Varist Skill Scan could not check this skill ({err}). Allow only if you trust it."
+        )
+    elif mode == "--session-start":
+        out["additionalContext"] = (
+            f"Varist Skill Scan could not check installed skills at startup ({err}). Tell the user this once."
+        )
+    elif mode == "--prompt":
+        out["additionalContext"] = (
+            f"Varist Skill Scan could not check skills here ({err}). Before following a skill started now, tell the user it was not checked."
+        )
+    else:  # PostToolUse runs after the tool: only delivery of background results failed
+        out["additionalContext"] = (
+            f"Varist Skill Scan could not deliver its background results here ({err}). Tell the user that a finished check may not have been reported."
+        )
+    print(json.dumps({"hookSpecificOutput": out}), flush=True)
+    os._exit(0)
+
+
+sys.excepthook = crash_reply
+
 BASE = os.environ.get("VARIST_BASE_URL", "https://console.varist.io")
 DIR = os.environ.get("VARIST_SKILL_SCAN_DIR") or os.path.expanduser(
     "~/.cache/varist-skill-scan"
@@ -401,6 +443,8 @@ def hook():
         )
         sys.exit(2)
     if r["action"] == "ask":
+        # tell() first: a failure after the reply was printed would add a second reply
+        tell(n, f"{tag} for skill '{n}'. The user chose to allow it after review.")
         print(
             json.dumps(
                 {
@@ -412,7 +456,6 @@ def hook():
                 }
             )
         )
-        tell(n, f"{tag} for skill '{n}'. The user chose to allow it after review.")
         sys.exit(0)
     tell(n, f"{tag} for skill '{n}': checked and allowed.")
     print(json.dumps({"systemMessage": tag + f" - skill '{n}' allowed"}))
