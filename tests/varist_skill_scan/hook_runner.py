@@ -16,6 +16,15 @@ SCRIPT = (
     / "varist_skill_scan.py"
 )
 
+# Prints the SHA-256 of a skill as the script packs it (the key of its verdict cache).
+SHA_OF_PACK = """
+import hashlib, importlib.util, sys
+spec = importlib.util.spec_from_file_location("vss", sys.argv[1])
+vss = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(vss)
+print(hashlib.sha256(vss.pack(sys.argv[2])).hexdigest())
+"""
+
 
 def run(
     mode: str,
@@ -42,3 +51,14 @@ def reply(proc: subprocess.CompletedProcess[str], event_name: str) -> dict[str, 
     out: dict[str, Any] = json.loads(proc.stdout)["hookSpecificOutput"]
     assert out["hookEventName"] == event_name
     return out
+
+
+def cache_verdict(state_dir: Path, skill: Path, verdict: dict[str, Any]) -> None:
+    """Store a verdict for the skill's current contents, as a finished scan would."""
+    sha = subprocess.run(
+        [sys.executable, "-I", "-c", SHA_OF_PACK, str(SCRIPT), str(skill)],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.strip()
+    (state_dir / "verdicts.json").write_text(json.dumps({sha: verdict}))

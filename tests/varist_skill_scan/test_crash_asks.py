@@ -2,23 +2,11 @@
 
 from __future__ import annotations
 
-import json
-import subprocess
-import sys
 from pathlib import Path
 from typing import Any
 
 import pytest
-from hook_runner import SCRIPT, reply, run
-
-# Prints the SHA-256 of a skill as the script packs it (the key of its verdict cache).
-SHA_OF_PACK = """
-import hashlib, importlib.util, sys
-spec = importlib.util.spec_from_file_location("vss", sys.argv[1])
-vss = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(vss)
-print(hashlib.sha256(vss.pack(sys.argv[2])).hexdigest())
-"""
+from hook_runner import cache_verdict, reply, run
 
 
 @pytest.fixture
@@ -111,14 +99,8 @@ def test_crash_after_ask_still_gives_one_reply(tmp_path: Path, home: Path) -> No
     skill = home / ".claude" / "skills" / "foo"
     skill.mkdir(parents=True)
     (skill / "SKILL.md").write_text("---\nname: foo\n---\n")
-    sha = subprocess.run(
-        [sys.executable, "-I", "-c", SHA_OF_PACK, str(SCRIPT), str(skill)],
-        capture_output=True,
-        text=True,
-        check=True,
-    ).stdout.strip()
     verdict = {"verdict": "suspicious", "confidence": "low", "status": "succeeded"}
-    (tmp_path / "verdicts.json").write_text(json.dumps({sha: verdict}))
+    cache_verdict(tmp_path, skill, verdict)
     (tmp_path / "told.json").mkdir()
 
     event = {"tool_name": "Skill", "tool_input": {"skill": "foo"}}
