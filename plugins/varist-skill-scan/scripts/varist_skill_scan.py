@@ -183,9 +183,11 @@ def req(method, url, body=None, ctype=None):
 
 def submit(data, name):
     bd = uuid.uuid4().hex
+    # A skill name may hold a quote, a backslash or a line break, which would break the header.
+    safe = re.sub(r'["\\\x00-\x1f\x7f]', "_", name)
     body = (
         (
-            f'--{bd}\r\nContent-Disposition: form-data; name="file"; filename="{name}.zip"\r\n'
+            f'--{bd}\r\nContent-Disposition: form-data; name="file"; filename="{safe}.zip"\r\n'
             f"Content-Type: application/zip\r\n\r\n"
         ).encode()
         + data
