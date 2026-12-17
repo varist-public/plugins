@@ -1,0 +1,10 @@
+{
+  "name": "varist",
+  "owner": {
+    "name": "Varist"
+  },
+  "metadata": {
+    "description": "Public Claude Code plugins from Varist."
+  },
+  "plugins": []
+}
