@@ -22,7 +22,9 @@ systems, and never commit malware samples or their content.
 ## Rules
 
 - Branch and PR flow, merge strategy and release tags: `CONTRIBUTING.md`.
-- Run `claude plugin validate .` before opening a PR.
+- Run the local gate in `CONTRIBUTING.md` before opening a PR. Dev tooling
+  (`pyproject.toml`, `scripts/`, `tests/`) is never shipped in a plugin; plugin
+  runtimes stay stdlib-only Python and Windows PowerShell 5.1.
 - Manifests: `author` and marketplace `owner` name Varist, never a person or a
   personal email address. `license` is `Apache-2.0`.
 - Release tags are `{plugin}--v{version}`, created with `claude plugin tag --push`.
