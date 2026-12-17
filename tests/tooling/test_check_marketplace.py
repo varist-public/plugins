@@ -69,7 +69,7 @@ def test_source_outside_plugins_folder(tmp_path: Path) -> None:
     write_repo(
         tmp_path,
         [{"name": "tool", "source": "./elsewhere"}],
-        {"tool": {"name": "tool"}},
+        {"tool": {"name": "tool", "version": "1.0"}},
     )
     assert check(tmp_path, GROUPS) == [
         "tool: source must be ./plugins/tool, not './elsewhere'"
@@ -77,7 +77,7 @@ def test_source_outside_plugins_folder(tmp_path: Path) -> None:
 
 
 def test_unlisted_plugin_folder(tmp_path: Path) -> None:
-    write_repo(tmp_path, [], {"stray": {"name": "stray"}})
+    write_repo(tmp_path, [], {"stray": {"name": "stray", "version": "1.0"}})
     assert check(tmp_path, GROUPS) == ["plugins/stray is not listed in the marketplace"]
 
 
@@ -121,6 +121,11 @@ def test_matching_release_group_passes(tmp_path: Path) -> None:
 
 def test_missing_version_in_manifest(tmp_path: Path) -> None:
     write_repo(tmp_path, [entry("tool")], {"tool": {"name": "tool"}})
+    assert check(tmp_path, GROUPS) == ["tool: plugin.json has no version"]
+
+
+def test_empty_version_in_manifest(tmp_path: Path) -> None:
+    write_repo(tmp_path, [entry("tool")], {"tool": {"name": "tool", "version": ""}})
     assert check(tmp_path, GROUPS) == ["tool: plugin.json has no version"]
 
 

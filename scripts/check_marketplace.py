@@ -64,7 +64,7 @@ def check(
                 f"{name}: plugin.json names the plugin {manifest.get('name')!r}"
             )
         version = manifest.get("version")
-        if version is None:
+        if not isinstance(version, str) or not version:
             problems.append(f"{name}: plugin.json has no version")
         else:
             versions[name] = version
