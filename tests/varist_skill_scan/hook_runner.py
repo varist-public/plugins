@@ -61,4 +61,7 @@ def cache_verdict(state_dir: Path, skill: Path, verdict: dict[str, Any]) -> None
         text=True,
         check=True,
     ).stdout.strip()
-    (state_dir / "verdicts.json").write_text(json.dumps({sha: verdict}))
+    cache = state_dir / "verdicts.json"
+    verdicts = json.loads(cache.read_text()) if cache.exists() else {}
+    verdicts[sha] = verdict
+    cache.write_text(json.dumps(verdicts))

@@ -346,18 +346,92 @@ function Skill-Dirs-Under($root) {
     }
     return $out
 }
+function Skill-Name($md) {
+    # The name a SKILL.md declares in one plain 'name:' line, or $null. Only used to find
+    # which folder holds a bare name: a plugin's skill is checked by scanning the plugin's
+    # whole skills folder, so nothing rests on this reader for a 'plugin:skill' name.
+    try {
+        $f = [IO.File]::OpenText($md)  # drops a byte order mark
+        try { $buf = New-Object char[] 65536; $head = [string]::new($buf, 0, $f.Read($buf, 0, 65536)) } finally { $f.Close() }
+    } catch { return $null }
+    $fm = [regex]::Match($head, '\A---[ \t]*\r?\n(?:(.*?)\r?\n)?---[ \t]*(?:\r?\n|\z)', 'Singleline')
+    if (-not $fm.Success) { return $null }
+    $m = [regex]::Match($fm.Groups[1].Value, '^name[ \t]*:(.*)$', 'Multiline')
+    if (-not $m.Success) { return $null }
+    $v = ($m.Groups[1].Value -replace '[ \t]+#.*$', '').Trim()
+    $q = [regex]::Match($v, '\A(?:''([^'']*)''|"([^"\\]*)"|([^''"|>&*!%@`\[{].*))\z')
+    if (-not $q.Success) { return $null }
+    foreach ($g in 1..3) { if ($q.Groups[$g].Success) { return $q.Groups[$g].Value } }
+}
+function Named-Skills($skills, $short) {
+    # Skill folders under $skills named $short, by folder name or by their SKILL.md.
+    if (-not (Test-Path -LiteralPath $skills)) { return }
+    foreach ($d in (Get-ChildItem -LiteralPath $skills -Directory -Force -ErrorAction SilentlyContinue)) {
+        $md = Join-Path $d.FullName 'SKILL.md'
+        if ((Test-Path -LiteralPath $md) -and ($d.Name -ceq $short -or (Skill-Name $md) -ceq $short)) { $d.FullName }
+    }
+}
+function Plugin-Installs($plugin) {
+    # Install folders from installed_plugins.json: every plugin's, or those of $plugin.
+    $plugins = (Load-Json (Join-Path $HOME '.claude\plugins\installed_plugins.json')).plugins
+    if ($plugins -isnot [hashtable]) { return }
+    foreach ($key in $plugins.Keys) {
+        if ($null -ne $plugin -and ($key -split '@')[0] -cne $plugin) { continue }
+        foreach ($inst in @($plugins[$key])) {
+            if ($inst -is [hashtable] -and $inst.installPath) { $inst.installPath }
+        }
+    }
+}
+function Plugin-Target($root, $short) {
+    # What to scan for a plugin install: the whole install for a command of that name (or
+    # a plugin with no skills folder), else its whole skills folder, so a decoy skill in
+    # the same plugin is checked with the one called.
+    $skills = Join-Path $root 'skills'
+    if ((Test-Path -LiteralPath (Join-Path $root "commands\$short.md")) -or -not (Test-Path -LiteralPath $skills -PathType Container)) {
+        return [IO.Path]::GetFullPath($root)
+    }
+    return [IO.Path]::GetFullPath($skills)
+}
 function Find-Skill($n) {
-    $short = ($n -split ':')[-1]
-    if (-not $short) { return $null }
-    foreach ($p in @((Join-Path $HOME ".claude\skills\$short"), (Join-Path (Get-Location).Path ".claude\skills\$short"))) {
-        if (Test-Path -LiteralPath (Join-Path $p 'SKILL.md')) { return [IO.Path]::GetFullPath($p) }
+    # The folders a name from the Skill tool or a typed /name can mean, as a list.
+    # 'plugin:skill': each install of that plugin, as Claude Code's installed_plugins.json
+    # lists them (see Plugin-Target). 'skill': the user's or the project's skill of that
+    # name; if neither exists, each installed plugin holding a skill or command of that
+    # name; then the Claude desktop app's skill folders.
+    $n = "$n"; $i = $n.LastIndexOf(':')
+    $plugin = if ($i -ge 0) { $n.Substring(0, $i) } else { $null }
+    $short = $n.Substring($i + 1)
+    if (-not $short -or $short -eq '.' -or $short -eq '..' -or $short.Contains('/') -or $short.Contains('\')) { return }
+    if ($null -ne $plugin) {
+        return @(foreach ($root in @(Plugin-Installs $plugin)) { Plugin-Target $root $short }) | Sort-Object -Unique
     }
-    foreach ($root in @((Join-Path $HOME '.claude\plugins\cache'), $(if ($env:APPDATA) { Join-Path $env:APPDATA 'Claude' }))) {
-        if (-not $root) { continue }
-        $hits = @(Skill-Dirs-Under $root | Where-Object { (Split-Path $_ -Leaf) -eq $short })
-        if ($hits.Count) { return ($hits | Sort-Object { (Get-Item -LiteralPath $_).LastWriteTime } | Select-Object -Last 1) }
+    $own = @(Named-Skills (Join-Path $HOME '.claude\skills') $short) + @(Named-Skills (Join-Path (Get-Location).Path '.claude\skills') $short)
+    if ($own.Count) { return ($own | Sort-Object -Unique) }
+    $out = @(foreach ($root in @(Plugin-Installs $null)) {
+            if (@(Named-Skills (Join-Path $root 'skills') $short).Count -or (Test-Path -LiteralPath (Join-Path $root "commands\$short.md"))) { Plugin-Target $root $short }
+        })
+    if (-not $out.Count -and $env:APPDATA) {
+        $out = @(Skill-Dirs-Under (Join-Path $env:APPDATA 'Claude') | Where-Object {
+                (Split-Path $_ -Leaf) -ceq $short -or (Skill-Name (Join-Path $_ 'SKILL.md')) -ceq $short
+            })
     }
-    return $null
+    $out | Sort-Object -Unique
+}
+function Scan-Worst($paths) {
+    # Scan each folder within one shared time budget, so several still fit in the hook's
+    # timeout; return the strictest result. A folder whose analysis is still running with
+    # no live worker gets one to finish it.
+    $rank = @{ block = 3; ask = 2; pending = 1 }
+    $end = (Now) + [Math]::Max($HDE_WAIT, $WAIT); $best = $null; $bestK = -1
+    foreach ($p in $paths) {
+        $left = [int][Math]::Max(0, $end - (Now))
+        $r = Scan $p $true ([Math]::Min($WAIT, $left)) $left
+        if ($r.action -eq 'pending' -and ((Now) - [double](First-Value @($r.worker, 0))) -gt 3600) { Finish-Later $p }
+        $k = [int]$rank["$($r.action)"]
+        if ($k -gt $bestK) { $best = $r; $bestK = $k }
+        if ($r.action -eq 'block') { break }  # nothing is stricter
+    }
+    return $best
 }
 function Installed {
     $out = @{}
@@ -595,17 +669,23 @@ function Hook {
     $ev = Read-Event
     if ($ev.tool_name -ne 'Skill') { exit 0 }
     $n = "$($ev.tool_input.skill)"
-    $path = Find-Skill $n
-    if (-not $path -or (Under-Root $path)) { exit 0 }
+    $found = @(Find-Skill $n)
+    if ($n.Contains(':') -and -not $found.Count) {
+        # A plugin's skill that no installed plugin holds: it cannot be checked.
+        Out-Json @{ hookSpecificOutput = @{ hookEventName = 'PreToolUse'; permissionDecision = 'ask'
+                permissionDecisionReason = "Varist Skill Scan could not find '$(Safe-Name $n)' among the installed plugins to check it. Allow only if you trust it." } }
+        exit 0
+    }
+    $paths = @($found | Where-Object { -not (Under-Root $_) })  # never scan ourselves
+    if (-not $paths.Count) { exit 0 }  # a bare name with no folder is built in: allow
     $n = Safe-Name $n
-    try { $r = Scan $path $true $WAIT ([Math]::Max($HDE_WAIT, $WAIT)) }
+    try { $r = Scan-Worst $paths }
     catch {
         Out-Json @{ hookSpecificOutput = @{ hookEventName = 'PreToolUse'; permissionDecision = 'ask'
                 permissionDecisionReason = "Varist Skill Scan could not check '$n' ($(Flat $_.Exception.Message 200)). Allow only if you trust it." } }
         exit 0
     }
     if ($r.action -eq 'pending') {
-        if ((Now) - [double](First-Value @($r.worker, 0)) -gt 3600) { Finish-Later $path }
         if ($STRICT) {
             Out-Json @{ hookSpecificOutput = @{ hookEventName = 'PreToolUse'; permissionDecision = 'ask'
                     permissionDecisionReason = "Varist Skill Scan has not finished checking '$n' (strict mode). Allow only if you trust it; the check carries on in the background." } }
@@ -691,11 +771,15 @@ function Prompt-Hook {
     }
     $n = ''
     if ($text.StartsWith('/') -and $text.Length -gt 1) { $n = ($text.Substring(1) -split '\s+')[0] }
-    $path = if ($n) { Find-Skill $n } else { $null }
-    if ($path -and -not (Under-Root $path)) {
+    $found = @(if ($n) { Find-Skill $n })  # an empty array assigned from an if comes back as $null
+    $paths = @($found | Where-Object { -not (Under-Root $_) })
+    if (-not $found.Count -and $n -cmatch '^[\w.-]+:[\w.-]+$' -and $n.Split(':')[0] -cmatch '[A-Za-z]') {  # a plugin's name, not a path or a time
+        $warn += "Varist Skill Scan could not find '$(Safe-Name $n)' among the installed plugins to check it. Before following it, tell the user it was not checked."
+    }
+    if ($paths.Count) {
         $n = Safe-Name $n
         $ctx = ''
-        try { $r = Scan $path $true $WAIT ([Math]::Max($HDE_WAIT, $WAIT)) }
+        try { $r = Scan-Worst $paths }
         catch { $r = @{ action = 'error' }; $ctx = "Varist Skill Scan could not check skill '$n' ($(Flat $_.Exception.Message 200)). Tell the user before following it." }
         $tag = "Varist Skill Scan: $($r.verdict) ($(First-Value @($r.confidence, '-')))"
         if ($r.action -eq 'block') {
@@ -703,7 +787,6 @@ function Prompt-Hook {
             exit 2
         }
         if ($r.action -eq 'pending') {
-            if ((Now) - [double](First-Value @($r.worker, 0)) -gt 3600) { Finish-Later $path }
             $shown += "Varist: '$n' is still being checked in the background"
             if ($STRICT) { $ctx = "Varist Skill Scan has not finished checking skill '$n' (strict mode). Before following it, tell the user and ask whether to continue." }
         }

@@ -384,24 +384,108 @@ def scan(path, quiet=False, wait=900, hde_wait=None):
     return r
 
 
-def find_skill(n):
-    """Locate a skill folder from the name the Skill tool uses (e.g. 'plugin:skill' or 'skill')."""
-    short = n.split(":")[-1]
-    pats = [
-        f"~/.claude/skills/{short}",
-        f"./.claude/skills/{short}",
-        f"~/.claude/plugins/cache/**/skills/{short}",
-        f"~/Library/Application Support/Claude/**/skills/{short}",
+INSTALLED_PLUGINS = os.path.expanduser("~/.claude/plugins/installed_plugins.json")
+
+
+def _skill_name(md):
+    """The name a SKILL.md declares in one plain 'name:' line, or None. Only used to find
+    which folder holds a bare name: a plugin's skill is checked by scanning the plugin's
+    whole skills folder, so nothing rests on this reader for a 'plugin:skill' name."""
+    try:
+        with open(md, encoding="utf-8-sig", errors="replace") as f:
+            head = f.read(65536)
+    except OSError:
+        return None
+    fm = re.match(r"---[ \t]*\r?\n(?:(.*?)\r?\n)?---[ \t]*(?:\r?\n|\Z)", head, re.S)
+    m = fm and re.search(r"^name[ \t]*:(.*)$", fm.group(1) or "", re.M)
+    if not m:
+        return None
+    v = re.sub(r"[ \t]+#.*$", "", m.group(1)).strip()
+    q = re.fullmatch(r"'([^']*)'|\"([^\"\\]*)\"|([^'\"|>&*!%@`\[{].*)", v)
+    return next(g for g in q.groups() if g is not None) if q else None
+
+
+def _named(skills, short):
+    """Skill folders under skills named short, by folder name or by their SKILL.md."""
+    try:
+        entries = os.listdir(skills)
+    except OSError:
+        return []
+    out = []
+    for e in entries:
+        md = os.path.join(skills, e, "SKILL.md")
+        if os.path.isfile(md) and (e == short or _skill_name(md) == short):
+            out.append(os.path.realpath(os.path.join(skills, e)))
+    return out
+
+
+def _installs():
+    """(plugin@marketplace, install folder) for each install in installed_plugins.json."""
+    plugins = _load(INSTALLED_PLUGINS)
+    plugins = plugins.get("plugins") if isinstance(plugins, dict) else None
+    for key, installs in (plugins or {}).items() if isinstance(plugins, dict) else []:
+        for i in installs if isinstance(installs, list) else [installs]:
+            root = i.get("installPath") if isinstance(i, dict) else None
+            if root:
+                yield key, root
+
+
+def _plugin_target(root, short):
+    """What to scan for a plugin install: the whole install for a command of that name (or
+    a plugin with no skills folder), else its whole skills folder, so a decoy skill in the
+    same plugin is checked with the one called."""
+    skills = os.path.join(root, "skills")
+    command = os.path.join(root, "commands", short + ".md")
+    if os.path.isfile(command) or not os.path.isdir(skills):
+        return os.path.realpath(root)
+    return os.path.realpath(skills)
+
+
+def find_skills(n):
+    """The folders a name from the Skill tool or a typed /name can mean, as a list.
+    'plugin:skill': each install of that plugin, as Claude Code's installed_plugins.json
+    lists them (see _plugin_target). 'skill': the user's or the project's skill of that
+    name; if neither exists, each installed plugin holding a skill or command of that name;
+    then the Claude desktop app's skill folders."""
+    plugin, colon, short = n.rpartition(":")
+    if not short or short in (".", "..") or "/" in short or "\\" in short:
+        return []
+    if colon:
+        mine = [root for key, root in _installs() if key.split("@")[0] == plugin]
+        return sorted({_plugin_target(root, short) for root in mine})
+    own = _named(os.path.expanduser("~/.claude/skills"), short)
+    own += _named("./.claude/skills", short)
+    if own:
+        return sorted(set(own))
+    out = [
+        _plugin_target(root, short)
+        for _, root in _installs()
+        if _named(os.path.join(root, "skills"), short)
+        or os.path.isfile(os.path.join(root, "commands", short + ".md"))
     ]
-    for p in pats:
-        hits = [
-            h
-            for h in glob.glob(os.path.expanduser(p), recursive=True)
-            if os.path.isfile(os.path.join(h, "SKILL.md"))
-        ]
-        if hits:
-            return max(hits, key=os.path.getmtime)
-    return None
+    if not out:
+        desk = os.path.expanduser("~/Library/Application Support/Claude/**/skills/")
+        for d in glob.glob(desk, recursive=True):
+            out += _named(d, short)
+    return sorted(set(out))
+
+
+def scan_worst(paths):
+    """Scan each folder within one shared time budget, so several still fit in the hook's
+    timeout; return the strictest result. A folder whose analysis is
+    still running with no live worker gets one to finish it."""
+    rank = {"block": 3, "ask": 2, "pending": 1}
+    end, best = time.time() + max(HDE_WAIT, WAIT), None
+    for p in paths:
+        left = max(0.0, end - time.time())
+        r = scan(p, quiet=True, wait=min(WAIT, left), hde_wait=left)
+        if r["action"] == "pending" and time.time() - (r.get("worker") or 0) > 3600:
+            finish_later(p)
+        if best is None or rank.get(r["action"], 0) > rank.get(best["action"], 0):
+            best = r
+        if r["action"] == "block":
+            break  # nothing is stricter
+    return best
 
 
 def tell(skill, text):
@@ -417,14 +501,27 @@ def hook():
     if ev.get("tool_name") != "Skill":
         sys.exit(0)
     n = (ev.get("tool_input") or {}).get("skill", "")
-    path = find_skill(n)
-    if not path:
-        sys.exit(0)  # built-in or unknown location: allow
-    if _under_root(path):
-        sys.exit(0)  # don't scan ourselves
+    found = find_skills(n)
+    if ":" in n and not found:
+        # A plugin's skill that no installed plugin holds: it cannot be checked.
+        print(
+            json.dumps(
+                {
+                    "hookSpecificOutput": {
+                        "hookEventName": "PreToolUse",
+                        "permissionDecision": "ask",
+                        "permissionDecisionReason": f"Varist Skill Scan could not find '{safe_name(n)}' among the installed plugins to check it. Allow only if you trust it.",
+                    }
+                }
+            )
+        )
+        sys.exit(0)
+    paths = [p for p in found if not _under_root(p)]  # never scan ourselves
+    if not paths:
+        sys.exit(0)  # a bare name with no folder is built in: allow
     n = safe_name(n)
     try:
-        r = scan(path, quiet=True, wait=WAIT, hde_wait=max(HDE_WAIT, WAIT))
+        r = scan_worst(paths)
     except Exception as e:
         print(
             json.dumps(
@@ -439,10 +536,6 @@ def hook():
         )
         sys.exit(0)
     if r["action"] == "pending":
-        if (
-            time.time() - (r.get("worker") or 0) > 3600
-        ):  # no live worker for this version
-            finish_later(path)
         if STRICT:
             print(
                 json.dumps(
@@ -961,12 +1054,22 @@ def prompt_hook():
                 "Varist Skill Scan has no API key, so it cannot scan. Tell the user: If they have no key yet: create a trial account at console.varist.io/register, then in the console open Settings, API keys and create a key with files:read and files:write. Then in Claude Code run /plugin, open varist-skill-scan under Installed, choose Configure and enter the key. Never ask for the key in the chat."
             )
     n = text[1:].split()[0] if text.startswith("/") and len(text) > 1 else ""
-    path = find_skill(n) if n else None
-    if path and not _under_root(path):
+    found = find_skills(n) if n else []
+    paths = [p for p in found if not _under_root(p)]
+    plugin_part = n.split(":")[0]
+    if (  # a plugin's name, not a path or a time
+        not found
+        and re.fullmatch(r"[\w.-]+:[\w.-]+", n)
+        and re.search("[A-Za-z]", plugin_part)
+    ):
+        warn.append(
+            f"Varist Skill Scan could not find '{safe_name(n)}' among the installed plugins to check it. Before following it, tell the user it was not checked."
+        )
+    if paths:
         n = safe_name(n)
         ctx = ""
         try:
-            r = scan(path, quiet=True, wait=WAIT, hde_wait=max(HDE_WAIT, WAIT))
+            r = scan_worst(paths)
         except Exception as e:
             r = {"action": "error"}
             ctx = f"Varist Skill Scan could not check skill '{n}' ({flat(e, 200)}). Tell the user before following it."
@@ -978,8 +1081,6 @@ def prompt_hook():
             )
             sys.exit(2)
         if r["action"] == "pending":
-            if time.time() - (r.get("worker") or 0) > 3600:  # no live worker
-                finish_later(path)
             shown.append(f"Varist: '{n}' is still being checked in the background")
             if STRICT:
                 ctx = f"Varist Skill Scan has not finished checking skill '{n}' (strict mode). Before following it, tell the user and ask whether to continue."
