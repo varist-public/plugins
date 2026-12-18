@@ -1,4 +1,4 @@
-"""Text a skill can steer reaches Claude quoted or as safe characters (issue 9)."""
+"""Text a skill can steer reaches Claude quoted or as safe characters."""
 
 from __future__ import annotations
 

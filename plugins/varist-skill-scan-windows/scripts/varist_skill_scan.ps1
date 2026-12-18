@@ -5,7 +5,8 @@
 # Saying "scan my skills" checks every installed skill in the background. By hand, with VARIST_SKILL_SCAN_KEY set:
 #   powershell -NoProfile -ExecutionPolicy Bypass -File varist_skill_scan.ps1 <skill-folder | skill.zip>
 #   powershell -NoProfile -ExecutionPolicy Bypass -File varist_skill_scan.ps1 scan-all
-# Exit codes: 0 clean / allowed, 1 suspicious, 2 malicious (blocks the tool call when used as a hook).
+# Exit codes: 0 clean / allowed, 1 suspicious, 2 malicious (blocks the tool call when used as a hook),
+# 3 still being checked (a manual scan only; run it again later).
 # The skill is never executed. Only the zipped package is sent to Varist.
 # Verdicts are cached by SHA-256, so an unchanged skill is scanned once.
 # The API key comes from Claude Code (CLAUDE_PLUGIN_OPTION_API_KEY) and is never written to disk.
@@ -54,7 +55,8 @@ function First-Value($values) {
 }
 
 $BASE = First-Value @($env:VARIST_BASE_URL, 'https://console.varist.io')
-$DIR = if ($env:LOCALAPPDATA) { Join-Path $env:LOCALAPPDATA 'varist-skill-scan' } else { Join-Path $HOME '.cache\varist-skill-scan' }
+$DIR = if ($env:VARIST_SKILL_SCAN_DIR) { $env:VARIST_SKILL_SCAN_DIR }  # override for tests
+elseif ($env:LOCALAPPDATA) { Join-Path $env:LOCALAPPDATA 'varist-skill-scan' } else { Join-Path $HOME '.cache\varist-skill-scan' }
 $CACHE = Join-Path $DIR 'verdicts.json'
 $LOG = Join-Path $DIR 'audit.log'
 $PENDING = Join-Path $DIR 'pending.json'
@@ -185,8 +187,16 @@ function Load-Json($f) {
     return @{}
 }
 function Save-Json($f, $h) {
+    # Write whole or not at all: a hook cut short at its deadline stops mid-write.
     Ensure-Dir
-    [IO.File]::WriteAllText($f, (ConvertTo-Json $h -Depth 8), [Text.UTF8Encoding]::new($false))
+    $tmp = "$f.$([guid]::NewGuid().ToString('N')).tmp"
+    try {
+        [IO.File]::WriteAllText($tmp, (ConvertTo-Json $h -Depth 8), [Text.UTF8Encoding]::new($false))
+        # [NullString]::Value: a $null backup path would arrive as '' and be refused.
+        if ([IO.File]::Exists($f)) { [IO.File]::Replace($tmp, $f, [NullString]::Value) } else { [IO.File]::Move($tmp, $f) }
+    } finally {
+        if ([IO.File]::Exists($tmp)) { [IO.File]::Delete($tmp) }
+    }
 }
 function To-Json($o) { return (ConvertTo-Json $o -Depth 8 -Compress) }
 function Out-Json($o) { [Console]::Out.Write((To-Json $o)); [Console]::Out.Flush() }
@@ -970,8 +980,8 @@ switch ($Mode) {
     default {
         if (-not $Mode) { Write-Output 'Usage: varist_skill_scan.ps1 <skill-folder | skill.zip> | scan-all'; exit 0 }
         $r = Scan $Arg0 $false 900
-        $icon = @{ block = 'BLOCK'; ask = 'ASK'; allow = 'ALLOW' }[$r.action]
+        $icon = @{ block = 'BLOCK'; ask = 'ASK'; allow = 'ALLOW'; pending = 'PENDING' }[$r.action]
         Write-Output ("$icon  $($r.skill): $($r.verdict) ($(First-Value @($r.confidence, '-')))" + $(if ($r.cached) { ' [cached]' } else { '' }))
-        exit (@{ block = 2; ask = 1; allow = 0 }[$r.action])
+        exit (@{ block = 2; ask = 1; allow = 0; pending = 3 }[$r.action])
     }
 }

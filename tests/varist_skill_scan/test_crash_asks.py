@@ -1,4 +1,4 @@
-"""An unexpected error in a hook asks instead of letting the skill run (issue 7)."""
+"""An unexpected error in a hook asks instead of letting the skill run."""
 
 from __future__ import annotations
 

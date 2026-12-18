@@ -7,7 +7,8 @@ Saying "scan my skills" checks every installed skill in the background. By hand,
 Hooks never wait for a new verdict unless VARIST_SKILL_SCAN_WAIT (seconds) is set: the scan finishes in the background.
 Each hook answers before its timeout in hooks.json, however long it is set to wait.
 
-Exit codes: 0 clean / allowed, 1 suspicious, 2 malicious (blocks the tool call when used as a hook).
+Exit codes: 0 clean / allowed, 1 suspicious, 2 malicious (blocks the tool call when used as a hook),
+3 still being checked (a manual scan only; run it again later).
 The skill is never executed. Only the zipped package is sent to Varist (HDE, then AITR).
 Verdicts are cached by SHA-256, so an unchanged skill is scanned once.
 """
@@ -851,7 +852,7 @@ def session_start():
         nokey = False
     except RuntimeError:
         nokey = True
-    cache = json.load(open(CACHE)) if os.path.exists(CACHE) else {}
+    cache = _load(CACHE)
     first = not os.path.exists(BASELINE)
     base = {} if first or SCAN_ALL else _load(BASELINE)
     todo, bad, big = [], [], []
@@ -1343,6 +1344,25 @@ def run_hook(mode, body):
     sys.exit(done["code"])
 
 
+# A manual scan's line and exit code for each action.
+MANUAL = {
+    "block": ("✖ BLOCK", 2),
+    "ask": ("? ASK", 1),
+    "allow": ("✔ ALLOW", 0),
+    "pending": ("… PENDING", 3),  # still being checked; run it again later
+}
+
+
+def manual_report(r):
+    """The line a manual scan prints for result `r`, and its exit code."""
+    icon, code = MANUAL[r["action"]]
+    cached = " [cached]" if r.get("cached") else ""
+    return (
+        f"{icon}  {r['skill']}: {r['verdict']} ({r.get('confidence') or '-'}){cached}",
+        code,
+    )
+
+
 if __name__ == "__main__":
     hooks = {
         "--hook": hook,
@@ -1376,9 +1396,6 @@ if __name__ == "__main__":
     if sys.argv[1:2] == ["--scan-new"]:
         scan_new(sys.argv[2:])
         sys.exit(0)
-    r = scan(sys.argv[1])
-    icon = {"block": "✖ BLOCK", "ask": "? ASK", "allow": "✔ ALLOW"}[r["action"]]
-    print(
-        f"{icon}  {r['skill']}: {r['verdict']} ({r.get('confidence') or '-'}){' [cached]' if r.get('cached') else ''}"
-    )
-    sys.exit({"block": 2, "ask": 1, "allow": 0}[r["action"]])
+    line, code = manual_report(scan(sys.argv[1]))
+    print(line)
+    sys.exit(code)

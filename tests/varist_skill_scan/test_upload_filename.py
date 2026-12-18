@@ -1,4 +1,4 @@
-"""A skill folder name cannot break the upload's multipart header (issue 5)."""
+"""A skill folder name cannot break the upload's multipart header."""
 
 from __future__ import annotations
 

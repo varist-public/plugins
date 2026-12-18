@@ -1,4 +1,4 @@
-"""The packer reads only the skill, all of it, and stops at the size cap (issue 10)."""
+"""The packer reads only the skill, all of it, and stops at the size cap."""
 
 from __future__ import annotations
 

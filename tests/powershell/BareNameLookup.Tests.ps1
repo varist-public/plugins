@@ -51,7 +51,12 @@ BeforeAll {
         'name: 0x1F',
         'name: yes',
         'name: 2024-01-01',
-        'name: 2024-01-01T10:00:00Z'
+        'name: 2024-01-01T10:00:00Z',
+        'name: 1e3',
+        'name: ~',
+        'name: .inf',
+        'name: 12:30',
+        'name: -evil'
     )
 }
 
@@ -96,5 +101,18 @@ Describe 'Bare-name skill lookup' {
 
         $r.Code | Should -Be 0 -Because $r.Err
         "$($r.Out)" | Should -BeNullOrEmpty
+    }
+
+    It 'reads a plain name that starts with digits as text' {
+        $i = 0
+        foreach ($name in @('1password', '3d-print')) {
+            $root = Join-Path $TestDrive "evil-digits-$i"; $i++
+            New-Skill $root $name "name: $name" | Out-Null
+
+            $r = Invoke-Lookup (Get-SkillEvent 'zz-no-such-skill') @{ 'p@m' = $root }
+
+            $r.Code | Should -Be 0 -Because "name [$name]: $($r.Err)"
+            "$($r.Out)" | Should -BeNullOrEmpty
+        }
     }
 }
