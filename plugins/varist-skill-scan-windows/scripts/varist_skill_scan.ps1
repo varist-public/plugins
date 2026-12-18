@@ -423,21 +423,52 @@ function Skill-Dirs-Under($root) {
     }
     return $out
 }
+$script:Unsure = "`0unsure"  # Skill-Name's answer when a SKILL.md's declared name cannot be read with certainty
 function Skill-Name($md) {
-    # The name a SKILL.md declares in one plain 'name:' line, or $null. Only used to find
-    # which folder holds a bare name: a plugin's skill is checked by scanning the plugin's
-    # whole skills folder, so nothing rests on this reader for a 'plugin:skill' name.
+    # The name a SKILL.md declares, $null if it declares none (its folder name is used),
+    # or $script:Unsure when this reader cannot be sure: the file cannot be read, its front
+    # matter is unusual (a key that is quoted, escaped, merged or indented, a repeated
+    # name), or the name is not one plain or simply quoted scalar on one line. An unsure
+    # skill is taken to match every bare name, so it is scanned rather than taken for a
+    # built-in. A plugin's skill called as 'plugin:skill' is checked by scanning the
+    # plugin's whole skills folder, so nothing rests on this reader there.
     try {
         $f = [IO.File]::OpenText($md)  # drops a byte order mark
         try { $buf = New-Object char[] 65536; $head = [string]::new($buf, 0, $f.Read($buf, 0, 65536)) } finally { $f.Close() }
-    } catch { return $null }
+    } catch { return $script:Unsure }
     $fm = [regex]::Match($head, '\A---[ \t]*\r?\n(?:(.*?)\r?\n)?---[ \t]*(?:\r?\n|\z)', 'Singleline')
-    if (-not $fm.Success) { return $null }
-    $m = [regex]::Match($fm.Groups[1].Value, '^name[ \t]*:(.*)$', 'Multiline')
-    if (-not $m.Success) { return $null }
-    $v = ($m.Groups[1].Value -replace '[ \t]+#.*$', '').Trim()
+    if (-not $fm.Success) {
+        if ($head.TrimStart().StartsWith('---')) { return $script:Unsure }
+        return $null
+    }
+    $body = $fm.Groups[1].Value
+    if ($body -match '\r(?!\n)|[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\x85\u2028\u2029\ufeff]') { return $script:Unsure }  # a line break or control character other readers may take apart
+    $lines = @($body -split '\r?\n')
+    $content = @(for ($i = 0; $i -lt $lines.Count; $i++) { if ($lines[$i].Trim() -and $lines[$i][0] -ne [char]'#') { $i } })
+    if ($content.Count -and ((' ', "`t") -contains $lines[$content[0]][0])) { return $script:Unsure }  # an indented mapping
+    $names = @()
+    foreach ($i in $content) {
+        $line = $lines[$i]
+        if ((' ', "`t") -contains $line[0] -or $line -match '\A-(?:[ \t]|\z)') { continue }  # part of the value above: a continuation or a list item
+        if ($line -cnotmatch '\A[A-Za-z0-9_.-]+[ \t]*:(?:[ \t]|\z)') { return $script:Unsure }  # a quoted, escaped, merged or complex key could be name
+        if ($line -cmatch '\Aname[ \t]*:') { $names += $i }
+    }
+    if (-not $names.Count) { return $null }
+    if ($names.Count -gt 1) { return $script:Unsure }
+    for ($j = $names[0] + 1; $j -lt $lines.Count; $j++) {
+        if (-not $lines[$j].Trim()) { continue }
+        if ((' ', "`t") -contains $lines[$j][0]) { return $script:Unsure }  # the value goes on over more lines
+        break
+    }
+    $v = ($lines[$names[0]].Split(':', 2)[1] -replace '[ \t]+#.*$', '').Trim()
     $q = [regex]::Match($v, '\A(?:''([^'']*)''|"([^"\\]*)"|([^''"|>&*!%@`\[{].*))\z')
-    if (-not $q.Success) { return $null }
+    if (-not $q.Success) { return $script:Unsure }
+    # A plain value is text for certain only if it starts with a letter, or is digits
+    # then a letter then letters, digits and hyphens (1password), and is not a value a
+    # YAML reader takes as a boolean, null or number. Anything else, a date or a
+    # timestamp among them, is unsure.
+    if ($q.Groups[3].Success -and $v -cnotmatch '\A(?:[A-Za-z]\S*(?:[ \t]+\S+)*|[0-9]+[A-Za-z][A-Za-z0-9-]*)\z') { return $script:Unsure }
+    if ($q.Groups[3].Success -and $v -match '\A(?:y|n|yes|no|true|false|on|off|null|~|[-+]?(?:[0-9][0-9_]*(?::[0-5]?[0-9])*(?:\.[0-9_]*)?(?:[eE][-+]?[0-9]+)?|\.[0-9_]+(?:[eE][-+]?[0-9]+)?|0[xX][0-9a-fA-F_]+|0[oO]?[0-7_]+|0[bB][01_]+|\.(?:inf|Inf|INF|nan|NaN|NAN)))\z') { return $script:Unsure }  # a plain value a YAML reader may take as a boolean, null or number
     foreach ($g in 1..3) { if ($q.Groups[$g].Success) { return $q.Groups[$g].Value } }
 }
 function Named-Skills($skills, $short) {
@@ -445,7 +476,17 @@ function Named-Skills($skills, $short) {
     if (-not (Test-Path -LiteralPath $skills)) { return }
     foreach ($d in (Get-ChildItem -LiteralPath $skills -Directory -Force -ErrorAction SilentlyContinue)) {
         $md = Join-Path $d.FullName 'SKILL.md'
-        if ((Test-Path -LiteralPath $md) -and ($d.Name -ceq $short -or (Skill-Name $md) -ceq $short)) { $d.FullName }
+        if (-not (Test-Path -LiteralPath $md)) { continue }
+        $n = Skill-Name $md
+        if ($d.Name -ceq $short -or ($n -cne $script:Unsure -and $n -ceq $short)) { $d.FullName }
+    }
+}
+function Unsure-Skills($skills) {
+    # Skill folders under $skills whose declared name cannot be read with certainty.
+    if (-not (Test-Path -LiteralPath $skills)) { return }
+    foreach ($d in (Get-ChildItem -LiteralPath $skills -Directory -Force -ErrorAction SilentlyContinue)) {
+        $md = Join-Path $d.FullName 'SKILL.md'
+        if ((Test-Path -LiteralPath $md) -and ((Skill-Name $md) -ceq $script:Unsure)) { $d.FullName }
     }
 }
 function Plugin-Installs($plugin) {
@@ -474,7 +515,9 @@ function Find-Skill($n) {
     # 'plugin:skill': each install of that plugin, as Claude Code's installed_plugins.json
     # lists them (see Plugin-Target). 'skill': the user's or the project's skill of that
     # name; if neither exists, each installed plugin holding a skill or command of that
-    # name; then the Claude desktop app's skill folders.
+    # name; then the Claude desktop app's skill folders. Skills whose declared name cannot
+    # be read with certainty (see Skill-Name) are added from every place searched, so that
+    # a bare name is taken for a built-in only when no skill folder can hold it.
     $n = "$n"; $i = $n.LastIndexOf(':')
     $plugin = if ($i -ge 0) { $n.Substring(0, $i) } else { $null }
     $short = $n.Substring($i + 1)
@@ -482,17 +525,25 @@ function Find-Skill($n) {
     if ($null -ne $plugin) {
         return @(foreach ($root in @(Plugin-Installs $plugin)) { Plugin-Target $root $short }) | Sort-Object -Unique
     }
-    $own = @(Named-Skills (Join-Path $HOME '.claude\skills') $short) + @(Named-Skills (Join-Path (Get-Location).Path '.claude\skills') $short)
-    if ($own.Count) { return ($own | Sort-Object -Unique) }
-    $out = @(foreach ($root in @(Plugin-Installs $null)) {
-            if (@(Named-Skills (Join-Path $root 'skills') $short).Count -or (Test-Path -LiteralPath (Join-Path $root "commands\$short.md"))) { Plugin-Target $root $short }
-        })
-    if (-not $out.Count -and $env:APPDATA) {
-        $out = @(Skill-Dirs-Under (Join-Path $env:APPDATA 'Claude') | Where-Object {
-                (Split-Path $_ -Leaf) -ceq $short -or (Skill-Name (Join-Path $_ 'SKILL.md')) -ceq $short
-            })
+    $mine = (Join-Path $HOME '.claude\skills'), (Join-Path (Get-Location).Path '.claude\skills')
+    $found = @(foreach ($d in $mine) { Named-Skills $d $short })
+    $unsure = @(foreach ($d in $mine) { Unsure-Skills $d })
+    if (-not $found.Count) {
+        foreach ($root in @(Plugin-Installs $null)) {
+            $skills = Join-Path $root 'skills'
+            if (@(Named-Skills $skills $short).Count -or (Test-Path -LiteralPath (Join-Path $root "commands\$short.md"))) { $found += Plugin-Target $root $short }
+            elseif (@(Unsure-Skills $skills).Count) { $unsure += Plugin-Target $root $short }
+        }
     }
-    $out | Sort-Object -Unique
+    if (-not $found.Count -and $env:APPDATA) {
+        foreach ($d in @(Skill-Dirs-Under (Join-Path $env:APPDATA 'Claude'))) {
+            $md = Join-Path $d 'SKILL.md'
+            $n = Skill-Name $md
+            if ((Split-Path $d -Leaf) -ceq $short -or ($n -cne $script:Unsure -and $n -ceq $short)) { $found += $d }
+            elseif ($n -ceq $script:Unsure) { $unsure += $d }
+        }
+    }
+    @($found) + @($unsure) | Sort-Object -Unique
 }
 function Scan-Worst($paths) {
     # Scan each folder within one shared time budget, so several still fit in the hook's
