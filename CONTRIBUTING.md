@@ -43,6 +43,9 @@ plugins of one release group (listed in the script) carry the same version.
 
 ## Releases
 
+The full procedure, written for people and for the `/release` skill, is in
+[RELEASING.md](RELEASING.md). In short:
+
 Releases are tag-driven, one tag per plugin, in the form `{plugin}--v{version}`
 (for example `varist-skill-scan--v0.3.0`). A release:
 
