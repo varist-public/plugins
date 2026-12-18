@@ -36,7 +36,7 @@ To change the key or settings later: run `/plugin`, open `varist-skill-scan-wind
 ## How a skill is checked
 
 1. Claude Code is about to use a skill, or a new or changed skill turns up at startup.
-2. The plugin zips the skill's folder (for a plugin, its `skills` folder, or the whole plugin for a command) and sends the zip to Varist.
+2. The plugin zips the skill's folder (for a plugin, its `skills` folder, or the whole plugin for a command or a plugin without one) and sends the zip to Varist.
 3. Varist's malware engine checks it against known threats. That takes seconds, and a known threat is blocked right away.
 4. If nothing is found, a full analysis of the skill's content follows, usually about a minute. Its verdict is kept, so an unchanged skill is not checked again.
 
@@ -61,7 +61,7 @@ Skills you already had are checked the first time they are used. To check them a
 ## Security
 
 - **Your API key** goes into Claude Code's own install dialog and is kept in Claude Code's own secure store. The plugin never writes it to disk, never logs it and never shows it to Claude.
-- **What is sent:** only the zipped skill and its folder name, over HTTPS, to console.varist.io, under your Varist account. Files outside the skill are never read: a skill with a link or junction that leads out of it is not uploaded, and Claude Code asks you before using it. Nothing else from your machine or your conversations is sent.
+- **What is sent:** only the zipped skill and its name, over HTTPS, to console.varist.io, under your Varist account. Files outside the skill are never read: a skill with a link or junction that leads out of it is not uploaded, and Claude Code asks you before using it. Nothing else from your machine or your conversations is sent.
 - **Nothing is run:** Varist analyses the skill without executing it.
 - **Stored on your PC** in `%LOCALAPPDATA%\varist-skill-scan\`: verdicts, an audit log of every check, and the state of background checks. No secrets.
 

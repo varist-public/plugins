@@ -17,7 +17,7 @@ The skill is never run during the check. Only the zipped skill is sent to Varist
   2. In the console, open **Settings**, then **API keys**, and create a key.
   3. Give it **files:read** and **files:write** access (the URL options are not needed).
   4. Copy the key. You paste it into Claude Code during the install below.
-- **Python 3.9 or later.** Already there if you have Apple's developer tools. If not, your Mac offers to install them the first time it is needed. Until Python is there, Claude Code asks you before every skill instead of checking it.
+- **Python 3.9 or later.** Already there if you have Apple's developer tools or Python from python.org. If it is missing, Claude Code tells you at startup how to install it; until then, it asks you before Claude loads a skill.
 
 ## Install (2 minutes)
 
@@ -37,7 +37,7 @@ To change the key or settings later: run `/plugin`, open `varist-skill-scan` und
 ## How a skill is checked
 
 1. Claude Code is about to use a skill, or a new or changed skill turns up at startup.
-2. The plugin zips the skill's folder (for a plugin, its `skills` folder, or the whole plugin for a command) and sends the zip to Varist.
+2. The plugin zips the skill's folder (for a plugin, its `skills` folder, or the whole plugin for a command or a plugin without one) and sends the zip to Varist.
 3. Varist's malware engine checks it against known threats. That takes seconds, and a known threat is blocked right away.
 4. If nothing is found, a full analysis of the skill's content follows, usually about a minute. Its verdict is kept, so an unchanged skill is not checked again.
 
@@ -62,7 +62,7 @@ Skills you already had are checked the first time they are used. To check them a
 ## Security
 
 - **Your API key** goes into Claude Code's own install dialog and is kept in Claude Code's secure store (the macOS Keychain). The plugin never writes it to disk, never logs it and never shows it to Claude.
-- **What is sent:** only the zipped skill and its folder name, over HTTPS, to console.varist.io, under your Varist account. Files outside the skill are never read: a skill with a link that leads out of it is not uploaded, and Claude Code asks you before using it. Nothing else from your machine or your conversations is sent.
+- **What is sent:** only the zipped skill and its name, over HTTPS, to console.varist.io, under your Varist account. Files outside the skill are never read: a skill with a link that leads out of it is not uploaded, and Claude Code asks you before using it. Nothing else from your machine or your conversations is sent.
 - **Nothing is run:** Varist analyses the skill without executing it.
 - **Stored on your Mac** in `~/.cache/varist-skill-scan/`: verdicts, an audit log of every check, and the state of background checks. No secrets.
 
