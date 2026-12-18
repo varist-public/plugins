@@ -1164,15 +1164,26 @@ def take_alerts():
     a = _load(ALERTS)
     if a:
         os.remove(ALERTS)
-    return list(a.values())
+    return list(a.values()) if isinstance(a, dict) else []
 
 
 def alert_lines(done):
     """(for Claude, for the user) lines about background results."""
-    summary = [a["summary"] for a in done if "summary" in a]
+    # Older versions, the preview included, saved other shapes: a result without a known
+    # action reads as one to ask about, as in the Windows build.
+    done = [a for a in done if isinstance(a, dict)]
+    summary = [str(a["summary"]) for a in done if "summary" in a]
     done = [
-        {**a, **tidy(a)} for a in done if "summary" not in a
-    ]  # saved by older versions too
+        {
+            **a,
+            **tidy(a),
+            "action": a.get("action")
+            if a.get("action") in ("block", "ask", "allow")
+            else "ask",
+        }
+        for a in done
+        if "summary" not in a
+    ]
     warn = (
         [s + ". Tell the user this result in one line." for s in summary]
         + [

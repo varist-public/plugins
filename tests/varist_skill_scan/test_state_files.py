@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import pytest
@@ -37,3 +38,28 @@ def test_session_start_survives_a_damaged_cache(tmp_path: Path) -> None:
 
     assert proc.returncode == 0, proc.stderr
     assert "Traceback" not in proc.stderr
+
+
+@pytest.mark.parametrize(
+    "alerts",
+    [
+        {"x": {"skill": "pdf", "verdict": "clean"}},  # no action
+        {"x": {"skill": "pdf", "verdict": "clean", "action": "run"}},
+        {"x": "pdf is clean", "summary": {"summary": "1 skill checked"}},
+        [{"skill": "pdf", "verdict": "clean", "action": "allow"}],
+    ],
+    ids=["no-action", "unknown-action", "not-a-dict", "list"],
+)
+def test_alerts_from_an_older_version_are_read(tmp_path: Path, alerts: object) -> None:
+    """An alerts.json left by the preview never stops the prompt hook."""
+    home = tmp_path / "home"
+    (home / ".claude" / "skills").mkdir(parents=True)
+    state = tmp_path / "state"
+    state.mkdir()
+    (state / "alerts.json").write_text(json.dumps(alerts))
+
+    proc = run("--prompt", {"prompt": "hello"}, state, home)
+
+    assert proc.returncode == 0, proc.stderr
+    assert "Traceback" not in proc.stderr
+    assert not (state / "alerts.json").exists()

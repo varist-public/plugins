@@ -33,3 +33,5 @@ preview 0.2.1; see "Moving from the zip preview" in the README.
 - **Verdicts and the state of background checks** in `~/.cache/varist-skill-scan/` are
   written readable only by you (they were readable by others on most Macs), and a
   damaged `verdicts.json` no longer stops the startup check.
+- **Moving from the preview works.** Background results the preview left behind no
+  longer break the next prompt.
