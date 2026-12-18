@@ -343,11 +343,37 @@ def _save(f, obj):
         raise
 
 
-def _load(f):
+def _load(f, need=()):
+    """A state file as a dict, {} if it is missing or unreadable. With need, only the
+    entries that are dicts holding those keys: older versions, the preview included, may
+    have left other shapes, and a dropped entry is checked again."""
     try:
-        return json.load(open(f))
+        d = json.load(open(f))
     except Exception:
         return {}
+    if not isinstance(d, dict):
+        return {}
+    if not need:
+        return d
+    return {
+        k: v
+        for k, v in d.items()
+        if isinstance(v, dict) and all(v.get(n) is not None for n in need)
+    }
+
+
+def _cache():
+    """Verdicts by sha256."""
+    return _load(CACHE, ("verdict", "action"))
+
+
+def _running():
+    """Analyses still running, by sha256."""
+    return {
+        k: v
+        for k, v in _load(PENDING, ("aid", "t")).items()
+        if isinstance(v["t"], (int, float))
+    }
 
 
 def _pending(sha, **kw):
@@ -371,7 +397,7 @@ def scan(path, quiet=False, wait=900, hde_wait=None):
     data = pack(path)
     sha = hashlib.sha256(data).hexdigest()
     os.makedirs(os.path.dirname(CACHE), exist_ok=True)
-    cache = _load(CACHE)
+    cache = _cache()
     if sha in cache:
         r = dict(cache[sha], cached=True, skill=shown)
     else:
@@ -386,7 +412,7 @@ def scan(path, quiet=False, wait=900, hde_wait=None):
             "verdict": "pending",
             "action": "pending",
         }
-        pend = _load(PENDING).get(sha)
+        pend = _running().get(sha)
         if not pend or time.time() - pend["t"] > 3600:
             if wait <= 0 and hde_wait <= 0:
                 return pending  # don't even upload now: the background worker does
@@ -465,7 +491,7 @@ def scan(path, quiet=False, wait=900, hde_wait=None):
                 "status": g.get("status"),
             }
         if r["status"] == "succeeded":
-            cache = _load(CACHE)  # re-read: other scans may have finished
+            cache = _cache()  # re-read: other scans may have finished
             cache[sha] = r
             _save(CACHE, cache)
         _pending(sha)
@@ -816,7 +842,7 @@ def fingerprint(d):
 
 def unscanned():
     """Installed skills/plugins (not this one) with no verdict yet."""
-    cache, todo = _load(CACHE), []
+    cache, todo = _cache(), []
     for d in installed():
         if _under_root(d):
             continue
@@ -854,7 +880,7 @@ def session_start():
         nokey = False
     except RuntimeError:
         nokey = True
-    cache = _load(CACHE)
+    cache = _cache()
     first = not os.path.exists(BASELINE)
     base = {} if first or SCAN_ALL else _load(BASELINE)
     todo, bad, big = [], [], []
@@ -1149,7 +1175,7 @@ def alert(r, quiet=False):
 def progress():
     """One line for the user: background checks still running, with elapsed time."""
     now, running = time.time(), []
-    for p in _load(PENDING).values():
+    for p in _running().values():
         if now - p["t"] < 3600:
             m, sec = divmod(int(now - p["t"]), 60)
             running.append(f"'{p.get('skill')}' ({m}m {sec:02d}s)")
@@ -1164,7 +1190,7 @@ def take_alerts():
     a = _load(ALERTS)
     if a:
         os.remove(ALERTS)
-    return list(a.values()) if isinstance(a, dict) else []
+    return list(a.values())
 
 
 def alert_lines(done):

@@ -41,25 +41,70 @@ def test_session_start_survives_a_damaged_cache(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize(
-    "alerts",
+    ("name", "content"),
     [
-        {"x": {"skill": "pdf", "verdict": "clean"}},  # no action
-        {"x": {"skill": "pdf", "verdict": "clean", "action": "run"}},
-        {"x": "pdf is clean", "summary": {"summary": "1 skill checked"}},
-        [{"skill": "pdf", "verdict": "clean", "action": "allow"}],
+        ("alerts.json", {"x": {"skill": "pdf", "verdict": "clean"}}),  # no action
+        ("alerts.json", {"x": {"skill": "pdf", "verdict": "clean", "action": "run"}}),
+        ("alerts.json", {"x": "pdf is clean", "summary": {"summary": "1 checked"}}),
+        ("alerts.json", [{"skill": "pdf", "verdict": "clean", "action": "allow"}]),
+        ("pending.json", {"x": {"skill": "pdf", "aid": "a1"}}),  # no start time
+        ("pending.json", {"x": {"skill": "pdf", "aid": "a1", "t": "noon"}}),
+        ("pending.json", {"x": "pdf"}),
+        ("pending.json", ["pdf"]),
+        ("verdicts.json", {"x": {"verdict": "clean"}}),  # no action
+        ("verdicts.json", ["pdf"]),
     ],
-    ids=["no-action", "unknown-action", "not-a-dict", "list"],
+    ids=[
+        "alerts-no-action",
+        "alerts-unknown-action",
+        "alerts-not-a-dict",
+        "alerts-list",
+        "pending-no-time",
+        "pending-text-time",
+        "pending-not-a-dict",
+        "pending-list",
+        "verdicts-no-action",
+        "verdicts-list",
+    ],
 )
-def test_alerts_from_an_older_version_are_read(tmp_path: Path, alerts: object) -> None:
-    """An alerts.json left by the preview never stops the prompt hook."""
+@pytest.mark.parametrize(
+    ("mode", "event"),
+    [
+        ("--prompt", {"prompt": "hello"}),
+        ("--session-start", {"hook_event_name": "SessionStart"}),
+    ],
+    ids=["prompt", "session-start"],
+)
+def test_state_from_an_older_version_breaks_nothing(
+    tmp_path: Path, name: str, content: object, mode: str, event: dict[str, str]
+) -> None:
+    """State files left by the preview, in shapes 0.3.0 never writes, crash no hook."""
     home = tmp_path / "home"
     (home / ".claude" / "skills").mkdir(parents=True)
     state = tmp_path / "state"
     state.mkdir()
-    (state / "alerts.json").write_text(json.dumps(alerts))
+    (state / name).write_text(json.dumps(content))
+
+    proc = run(mode, event, state, home)
+
+    assert proc.returncode == 0, proc.stderr
+    assert "Traceback" not in proc.stderr
+    assert "could not check" not in proc.stdout
+
+
+@pytest.mark.parametrize("action", [None, "run"], ids=["no-action", "unknown-action"])
+def test_an_older_result_without_a_known_action_is_one_to_ask_about(
+    tmp_path: Path, action: str | None
+) -> None:
+    home = tmp_path / "home"
+    (home / ".claude" / "skills").mkdir(parents=True)
+    state = tmp_path / "state"
+    state.mkdir()
+    result = {"skill": "pdf", "verdict": "clean", "action": action}
+    (state / "alerts.json").write_text(json.dumps({"x": result}))
 
     proc = run("--prompt", {"prompt": "hello"}, state, home)
 
     assert proc.returncode == 0, proc.stderr
-    assert "Traceback" not in proc.stderr
+    assert "ask before using it again" in proc.stdout
     assert not (state / "alerts.json").exists()
