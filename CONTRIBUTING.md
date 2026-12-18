@@ -43,11 +43,10 @@ plugins of one release group (listed in the script) carry the same version.
 
 ## Releases
 
-The full procedure, written for people and for the `/release` skill, is in
-[RELEASING.md](RELEASING.md). In short:
-
-Releases are tag-driven, one tag per plugin, in the form `{plugin}--v{version}`
-(for example `varist-skill-scan--v0.3.0`). A release:
+The full procedure is in [RELEASING.md](RELEASING.md). In short: users get a new
+version as soon as its pull request is merged, because the marketplace serves `main`.
+Each release is then marked with one tag per plugin, in the form
+`{plugin}--v{version}` (for example `varist-skill-scan--v0.3.0`). A release:
 
 1. Sets the new `version` in the plugin's `plugin.json` (never in the marketplace
    entry) and adds a `CHANGELOG.md` entry, in a pull request.

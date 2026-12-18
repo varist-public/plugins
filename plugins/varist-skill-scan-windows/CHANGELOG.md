@@ -27,5 +27,5 @@ It replaces the zip preview 0.2.2; see "Moving from the zip preview" in the READ
   names.
 - **A manual scan reports a result that is still pending**: it prints `PENDING` and
   exits 3.
-- **State files** in `%LOCALAPPDATA%\varist-skill-scan\` are written whole, so a hook cut
-  short cannot leave a damaged file. `VARIST_SKILL_SCAN_DIR` moves them, as on macOS.
+- **State files** in `%LOCALAPPDATA%\varist-skill-scan\` are written whole, so a hook
+  cut short cannot leave a damaged file.

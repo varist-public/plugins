@@ -1,7 +1,7 @@
 # Releasing Varist plugins
 
-How a change in this repo reaches its users. Written to be read by people and by the
-`/release` skill (varist-dev plugin), so keep the section names and keys stable.
+How a change in this repo reaches its users. Written to be read by people and by
+release tooling, so keep the section names and keys stable.
 
 A Claude Code marketplace on GitHub installs from the default branch and uses each
 plugin's `version` in `plugin.json` to offer updates. So a version bump reaches users
@@ -20,6 +20,8 @@ as soon as the release PR is merged; the tags only mark the release for maintain
 - Changelog: `plugins/<name>/CHANGELOG.md`, every plugin of the release group. Entries
   collect under `## Unreleased`; the release PR renames it to
   `## <version> - <YYYY-MM-DD>`. No `## Unreleased` section means nothing to release.
+  (0.3.0, the first release, is the exception: its version came with the import and
+  its entry was rewritten in place.)
 - Bump: while below 1.0, minor for a change in what is checked or how users install
   or configure it, patch for fixes and docs.
 
