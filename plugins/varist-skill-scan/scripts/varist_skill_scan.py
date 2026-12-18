@@ -5,6 +5,7 @@ Saying "scan my skills" checks every installed skill in the background. By hand,
   python3 -I varist_skill_scan.py <skill-dir | skill.zip>     scan one skill and print the verdict
   python3 -I varist_skill_scan.py --scan-all                  scan every installed skill without a verdict
 Hooks never wait for a new verdict unless VARIST_SKILL_SCAN_WAIT (seconds) is set: the scan finishes in the background.
+Each hook answers before its timeout in hooks.json, however long it is set to wait.
 
 Exit codes: 0 clean / allowed, 1 suspicious, 2 malicious (blocks the tool call when used as a hook).
 The skill is never executed. Only the zipped package is sent to Varist (HDE, then AITR).
@@ -19,34 +20,52 @@ import re
 import os
 import stat
 import sys
+import tempfile
+import threading
 import time
 import urllib.request
 import zipfile
 import uuid
 
 
+STARTED = time.time()
+EVENTS = {
+    "--hook": "PreToolUse",
+    "--session-start": "SessionStart",
+    "--prompt": "UserPromptSubmit",
+    "--post": "PostToolUse",
+}
+
+
 def crash_reply(etype, value, tb):
     """Answer an unexpected error in a hook like an API error. Installed before any other
     code runs, so it also covers settings read at load time: an uncaught error exits 1,
     which Claude Code treats as non-blocking, and the skill would run unchecked."""
-    mode = sys.argv[1] if len(sys.argv) == 2 else ""
-    events = {
-        "--hook": "PreToolUse",
-        "--session-start": "SessionStart",
-        "--prompt": "UserPromptSubmit",
-        "--post": "PostToolUse",
-    }
     sys.__excepthook__(
         etype, value, tb
     )  # stderr: shown in the transcript, not to Claude
-    if mode not in events:
+    # only the type: the message can carry skill names or paths
+    fail_reply(sys.argv[1] if len(sys.argv) == 2 else "", etype.__name__)
+
+
+# What a hook has in hand when it is cut short: the skill it checks (a safe name) and the
+# background results it has taken to deliver, so that the deadline's answer keeps both.
+HELD = {"skill": "", "warn": []}
+
+
+def fail_reply(mode, err):
+    """Answer a hook that could not do its work as an API error is answered: PreToolUse
+    asks, the others tell Claude what was not done. Exits; does nothing outside a hook."""
+    if mode not in EVENTS:
         return
-    err = etype.__name__  # only the type: the message can carry skill names or paths
-    out = {"hookEventName": events[mode]}
+    out = {"hookEventName": EVENTS[mode]}
+    n = HELD["skill"]
     if mode == "--hook":
         out["permissionDecision"] = "ask"
         out["permissionDecisionReason"] = (
-            f"Varist Skill Scan could not check this skill ({err}). Allow only if you trust it."
+            f"Varist Skill Scan could not check '{n}' ({err}). Allow only if you trust it."
+            if n
+            else f"Varist Skill Scan could not check this skill ({err}). Allow only if you trust it."
         )
     elif mode == "--session-start":
         out["additionalContext"] = (
@@ -54,13 +73,19 @@ def crash_reply(etype, value, tb):
         )
     elif mode == "--prompt":
         out["additionalContext"] = (
-            f"Varist Skill Scan could not check skills here ({err}). Before following a skill started now, tell the user it was not checked."
+            f"Varist Skill Scan could not check skill '{n}' ({err}). Tell the user before following it."
+            if n
+            else f"Varist Skill Scan could not check skills here ({err}). Before following a skill started now, tell the user it was not checked."
         )
     else:  # PostToolUse runs after the tool: only delivery of background results failed
         out["additionalContext"] = (
             f"Varist Skill Scan could not deliver its background results here ({err}). Tell the user that a finished check may not have been reported."
         )
-    print(json.dumps({"hookSpecificOutput": out}), flush=True)
+    if mode in ("--prompt", "--post") and HELD["warn"]:
+        out["additionalContext"] = " ".join(HELD["warn"] + [out["additionalContext"]])
+    # The real stdout: a hook's work still running writes only to its held-back buffer.
+    sys.__stdout__.write(json.dumps({"hookSpecificOutput": out}) + "\n")
+    sys.__stdout__.flush()
     os._exit(0)
 
 
@@ -75,7 +100,7 @@ LOG = os.path.join(DIR, "audit.log")
 PENDING = os.path.join(DIR, "pending.json")
 ALERTS = os.path.join(DIR, "alerts.json")
 # Seconds a skill may wait for a new verdict before it runs anyway (the scan carries on in the
-# background). 0 = never wait. Set VARIST_SKILL_SCAN_WAIT=900 to always wait for the verdict.
+# background). 0 = never wait. A hook never waits past its own deadline (DEADLINE below).
 # Strict mode (the plugin's "Strict mode" setting): the first use of a skill Varist has not seen
 # waits for the full verdict (about a minute) instead of running while the analysis finishes.
 STRICT = (
@@ -92,6 +117,11 @@ STRICT = (
 )
 WAIT = int(os.environ.get("VARIST_SKILL_SCAN_WAIT", "600" if STRICT else "0"))
 HDE_WAIT = 15  # HDE answers in seconds, so hooks wait for it: known malware is blocked even on first use
+# Seconds each hook may run, safely inside its timeout in hooks.json (900, 900, 60 and 30): a
+# hook that Claude Code stops for running too long lets the tool call go ahead unchecked.
+LIMIT = {"--hook": 870, "--prompt": 870, "--session-start": 50, "--post": 25}
+DEADLINE = None  # set by run_hook(): the time by which the running hook answers
+ROOM = 0.0  # set by run_hook(): time kept back from waiting, for a last request
 POLICY = {
     "malicious": "block",
     "suspicious": "ask",
@@ -298,6 +328,18 @@ def submit(data, name):
     )["id"]
 
 
+def _save(f, obj):
+    """Write JSON whole or not at all: a hook cut short at its deadline stops mid-write."""
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(f), suffix=".tmp")  # one per call
+    try:
+        with os.fdopen(fd, "w") as out:
+            json.dump(obj, out, indent=1)
+        os.replace(tmp, f)
+    except BaseException:
+        os.remove(tmp)
+        raise
+
+
 def _load(f):
     try:
         return json.load(open(f))
@@ -312,7 +354,7 @@ def _pending(sha, **kw):
         p[sha] = {**p.get(sha, {}), **kw}
     elif not p.pop(sha, None):
         return
-    json.dump(p, open(PENDING, "w"), indent=1)
+    _save(PENDING, p)
 
 
 def scan(path, quiet=False, wait=900, hde_wait=None):
@@ -422,7 +464,7 @@ def scan(path, quiet=False, wait=900, hde_wait=None):
         if r["status"] == "succeeded":
             cache = _load(CACHE)  # re-read: other scans may have finished
             cache[sha] = r
-            json.dump(cache, open(CACHE, "w"), indent=1)
+            _save(CACHE, cache)
         _pending(sha)
     r.update(tidy(r))
     r["action"] = POLICY[r["verdict"]]
@@ -541,6 +583,10 @@ def scan_worst(paths):
     still running with no live worker gets one to finish it."""
     rank = {"block": 3, "ask": 2, "pending": 1}
     end, best = time.time() + max(HDE_WAIT, WAIT), None
+    if (
+        DEADLINE is not None
+    ):  # leave time for one more request before the hook's deadline
+        end = min(end, DEADLINE - ROOM)
     for p in paths:
         left = max(0.0, end - time.time())
         r = scan(p, quiet=True, wait=min(WAIT, left), hde_wait=left)
@@ -558,7 +604,7 @@ def tell(skill, text):
     (PreToolUse messages reach only the user)."""
     t = _load(TOLD)
     t[skill] = text
-    json.dump(t, open(TOLD, "w"), indent=1)
+    _save(TOLD, t)
 
 
 def hook():
@@ -584,7 +630,7 @@ def hook():
     paths = [p for p in found if not _under_root(p)]  # never scan ourselves
     if not paths:
         sys.exit(0)  # a bare name with no folder is built in: allow
-    n = safe_name(n)
+    n = HELD["skill"] = safe_name(n)
     try:
         r = scan_worst(paths)
     except Exception as e:
@@ -721,6 +767,14 @@ def session_start():
     except Exception:
         pass
     os.makedirs(os.path.dirname(CACHE), exist_ok=True)
+    for t in glob.glob(
+        os.path.join(DIR, "*.tmp")
+    ):  # left by a hook cut short mid-write
+        try:
+            if time.time() - os.path.getmtime(t) > 3600:
+                os.remove(t)
+        except OSError:
+            pass
     try:
         key()
         nokey = False
@@ -750,7 +804,7 @@ def session_start():
         elif sha not in base:
             todo.append(d)
     if first:
-        json.dump(base, open(BASELINE, "w"), indent=1)
+        _save(BASELINE, base)
     if todo and not nokey:
         detach(["--scan-new"] + todo[:MAX_PER_RUN])
     msg = (
@@ -911,7 +965,7 @@ def scan_new(paths, announce=True):
         if announce:
             a = _load(ALERTS)
             a["summary"] = {"summary": text}
-            json.dump(a, open(ALERTS, "w"), indent=1)
+            _save(ALERTS, a)
         return text
     finally:
         os.remove(LOCK)
@@ -1005,7 +1059,7 @@ def alert(r, quiet=False):
     a[r["sha256"]] = {
         k: r.get(k) for k in ("skill", "engine", "verdict", "confidence", "action")
     }
-    json.dump(a, open(ALERTS, "w"), indent=1)
+    _save(ALERTS, a)
     if not quiet:
         msg = (
             f"Skill '{r['skill']}': Varist Skill Scan rated it {r['verdict']}."
@@ -1079,12 +1133,13 @@ def post_hook():
     except Exception:
         ev = {}
     warn, shown = alert_lines(take_alerts())
+    HELD["warn"] = warn  # the same list: delivered even if the deadline comes first
     if ev.get("tool_name") == "Skill":
         n = safe_name((ev.get("tool_input") or {}).get("skill", ""))
         told = _load(TOLD)
         if n in told:
             warn.insert(0, told.pop(n))
-            json.dump(told, open(TOLD, "w"), indent=1) if told else os.remove(TOLD)
+            _save(TOLD, told) if told else os.remove(TOLD)
     out = {}
     if shown:
         out["systemMessage"] = " · ".join(shown)
@@ -1102,6 +1157,7 @@ def prompt_hook():
     """UserPromptSubmit hook: check a skill started by typing /name."""
     ev = json.load(sys.stdin)
     warn, shown = alert_lines(take_alerts())
+    HELD["warn"] = warn  # the same list: delivered even if the deadline comes first
     if progress():
         shown.append(progress())
     text = (ev.get("prompt") or "").strip()
@@ -1142,7 +1198,7 @@ def prompt_hook():
             f"Varist Skill Scan could not find '{safe_name(n)}' among the installed plugins to check it. Before following it, tell the user it was not checked."
         )
     if paths:
-        n = safe_name(n)
+        n = HELD["skill"] = safe_name(n)
         ctx = ""
         try:
             r = scan_worst(paths)
@@ -1177,15 +1233,54 @@ def prompt_hook():
     sys.exit(0)
 
 
+def run_hook(mode, body):
+    """Run a hook so that it answers by its deadline. The hook's work runs in a thread whose
+    output is held back; if it has not ended by the deadline, its output is dropped and
+    the hook answers as for an API error instead. Exits."""
+    global DEADLINE, ROOM
+    limit = LIMIT[mode]
+    try:  # tests set a shorter one; it can never be longer
+        asked = float(os.environ.get("VARIST_SKILL_SCAN_DEADLINE") or 0)
+    except ValueError:
+        asked = 0
+    if asked > 0:
+        limit = min(limit, asked)
+    DEADLINE, ROOM = STARTED + limit, min(150, limit / 5)
+    out, err, done = io.StringIO(), io.StringIO(), {}
+
+    def work():
+        try:
+            body()
+            done["code"] = 0
+        except SystemExit as e:
+            done["code"] = e.code
+        except BaseException:
+            done["error"] = sys.exc_info()
+
+    sys.stdout, sys.stderr = out, err
+    worker = threading.Thread(target=work, daemon=True)
+    worker.start()
+    worker.join(max(0.0, DEADLINE - time.time()))
+    if worker.is_alive():  # its output stays held back, so only this answer is written
+        fail_reply(mode, "out of time")
+    sys.stdout, sys.stderr = sys.__stdout__, sys.__stderr__
+    sys.stderr.write(err.getvalue())
+    if "error" in done:
+        crash_reply(*done["error"])
+    sys.stdout.write(out.getvalue())
+    sys.stdout.flush()
+    sys.exit(done["code"])
+
+
 if __name__ == "__main__":
-    if sys.argv[1:] == ["--hook"]:
-        hook()
-    if sys.argv[1:] == ["--session-start"]:
-        session_start()
-    if sys.argv[1:] == ["--prompt"]:
-        prompt_hook()
-    if sys.argv[1:] == ["--post"]:
-        post_hook()
+    hooks = {
+        "--hook": hook,
+        "--session-start": session_start,
+        "--prompt": prompt_hook,
+        "--post": post_hook,
+    }
+    if len(sys.argv) == 2 and sys.argv[1] in hooks:
+        run_hook(sys.argv[1], hooks[sys.argv[1]])
     if sys.argv[1:2] == ["--finish"]:
         sha = fingerprint(sys.argv[2])
         if sha in _load(PENDING):

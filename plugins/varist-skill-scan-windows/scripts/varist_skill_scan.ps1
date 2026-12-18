@@ -9,8 +9,10 @@
 # The skill is never executed. Only the zipped package is sent to Varist.
 # Verdicts are cached by SHA-256, so an unchanged skill is scanned once.
 # The API key comes from Claude Code (CLAUDE_PLUGIN_OPTION_API_KEY) and is never written to disk.
+# Each hook answers before its timeout in hooks.json, however long it is set to wait.
 
 $ErrorActionPreference = 'Stop'
+$Started = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() / 1000.0
 
 $Arg0 = if ($args.Count -gt 0) { [string]$args[0] } else { '' }
 $Mode = ''
@@ -25,6 +27,7 @@ trap {
     if (-not $hookEvent) { break }
     [Console]::Error.WriteLine(($_ | Out-String))  # shown in the transcript, not to Claude
     $err = $_.Exception.GetType().Name  # only the type: the message can carry skill names or paths
+    if ($_.Exception -is [TimeoutException]) { $err = 'out of time' }  # the hook's deadline came
     if ($hookEvent -eq 'PreToolUse') {
         $o = @{ hookEventName = $hookEvent; permissionDecision = 'ask'; permissionDecisionReason = "Varist Skill Scan could not check this skill ($err). Allow only if you trust it." }
     } elseif ($hookEvent -eq 'SessionStart') {
@@ -65,6 +68,17 @@ $TOLD = Join-Path $DIR 'told.json'
 $STRICT = @('1', 'true', 'yes', 'on') -contains (First-Value @($env:CLAUDE_PLUGIN_OPTION_STRICT_MODE, $env:VARIST_SKILL_SCAN_STRICT)).ToLower()
 $WAIT = if ($env:VARIST_SKILL_SCAN_WAIT) { [int]$env:VARIST_SKILL_SCAN_WAIT } elseif ($STRICT) { 600 } else { 0 }
 $HDE_WAIT = 15  # known threats answer in seconds, so hooks wait for that step
+# Seconds each hook may run, safely inside its timeout in hooks.json (900, 900, 60 and 30): a
+# hook that Claude Code stops for running too long lets the tool call go ahead unchecked.
+$LIMIT = @{ 'hook' = 870; 'prompt' = 870; 'session-start' = 50; 'post' = 25 }
+$Deadline = $null; $Room = 0  # the time by which a hook answers; time kept back for a last request
+if ($LIMIT.ContainsKey($Mode)) {
+    $lim = [double]$LIMIT[$Mode]; $asked = 0.0
+    if ([double]::TryParse("$env:VARIST_SKILL_SCAN_DEADLINE", [Globalization.NumberStyles]::Float, [Globalization.CultureInfo]::InvariantCulture, [ref]$asked) -and $asked -gt 0) {
+        $lim = [Math]::Min($lim, $asked)  # tests set a shorter one; it can never be longer
+    }
+    $Deadline = $Started + $lim; $Room = [Math]::Min(150, $lim / 5)
+}
 $POLICY = @{ malicious = 'block'; suspicious = 'ask'; pua = 'ask'; clean = 'allow'; unknown = 'ask' }
 $ROOT = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..')).TrimEnd('\')
 $SCAN_ALL = $env:VARIST_SKILL_SCAN_ALL -eq '1'
@@ -76,6 +90,12 @@ $NOKEY = 'no Varist API key: in Claude Code run /plugin, open varist-skill-scan-
 $GETKEY = 'If they have no key yet: create a trial account at console.varist.io/register, then in the console open Settings, API keys and create a key with files:read and files:write. Then in Claude Code run /plugin, open varist-skill-scan-windows under Installed, choose Configure, enter the Varist API key, then restart Claude Code. Never ask them to paste the key into the chat.'
 
 function Now { [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() / 1000.0 }
+function Time-Left { if ($null -ne $Deadline) { return $Deadline - (Now) } return [double]::MaxValue }
+function Check-Deadline {
+    # Every wait and request checks this, so a hook stops at its deadline: the error it
+    # throws is answered as an API error is (an ask in PreToolUse).
+    if ((Time-Left) -le 0) { throw [TimeoutException]::new('out of time') }
+}
 function Policy($v) { if ($v -and $POLICY.ContainsKey("$v")) { return $POLICY["$v"] } return 'ask' }
 function Q([string]$s) { return '"' + $s + '"' }
 function Ensure-Dir { if (-not (Test-Path -LiteralPath $DIR)) { New-Item -ItemType Directory -Force -Path $DIR | Out-Null } }
@@ -276,9 +296,14 @@ function Http {
     return $script:Client
 }
 function Api($method, $url, $content = $null) {
+    Check-Deadline
     $req = [Net.Http.HttpRequestMessage]::new([Net.Http.HttpMethod]::new($method), $url)
     if ($content) { $req.Content = $content }
-    $resp = (Http).SendAsync($req).GetAwaiter().GetResult()
+    $cts = [Threading.CancellationTokenSource]::new()
+    $left = Time-Left
+    if ($left -lt 120) { $cts.CancelAfter([TimeSpan]::FromSeconds([Math]::Max(0.001, $left))) }  # no request outlives the hook
+    try { $resp = (Http).SendAsync($req, $cts.Token).GetAwaiter().GetResult() }
+    catch { if ($cts.IsCancellationRequested) { throw [TimeoutException]::new('out of time') } throw }
     $body = $resp.Content.ReadAsStringAsync().GetAwaiter().GetResult()
     if (-not $resp.IsSuccessStatusCode) { throw "Varist answered HTTP $([int]$resp.StatusCode)" }
     if ($body -and $body.Trim()) { return ConvertTo-Hash ($body | ConvertFrom-Json) }
@@ -330,6 +355,7 @@ function Scan([string]$path, [bool]$quiet = $false, [int]$wait = 900, $hdeWait =
         $pending.analysis_id = $aid; $pending.worker = $pend.worker
         if ($pend.stage -eq 'hde') {
             while ($true) {
+                Check-Deadline
                 try { $a = Api 'GET' "$BASE/api/v1/files/$aid" } catch { $a = @{} }
                 if (@($null, 'queued', 'running') -notcontains $a.status) { break }
                 $left = $hdeWait - ((Now) - $start)
@@ -350,6 +376,7 @@ function Scan([string]$path, [bool]$quiet = $false, [int]$wait = 900, $hdeWait =
         }
         if (-not $r) {
             while ($true) {
+                Check-Deadline
                 try { $g = Api 'GET' "$BASE/api/v1/files/$aid/aitr" } catch { $g = @{} }
                 if (@('succeeded', 'failed', 'error') -contains $g.status) { break }
                 $left = $wait - ((Now) - $start)
@@ -473,6 +500,7 @@ function Scan-Worst($paths) {
     # no live worker gets one to finish it.
     $rank = @{ block = 3; ask = 2; pending = 1 }
     $end = (Now) + [Math]::Max($HDE_WAIT, $WAIT); $best = $null; $bestK = -1
+    if ($null -ne $Deadline) { $end = [Math]::Min($end, $Deadline - $Room) }  # room for one more request
     foreach ($p in $paths) {
         $left = [int][Math]::Max(0, $end - (Now))
         $r = Scan $p $true ([Math]::Min($WAIT, $left)) $left
@@ -508,6 +536,7 @@ function Fingerprint($d) { return Sha256Hex (Pack $d) }  # throws as Pack does
 function Unscanned {
     $cache = Load-Json $CACHE; $todo = @()
     foreach ($d in (Installed)) {
+        Check-Deadline
         if (Under-Root $d) { continue }
         try { $sha = Fingerprint $d } catch { continue }  # too big too: session start names those
         if (-not $cache.ContainsKey($sha)) { $todo += $d }
@@ -771,6 +800,7 @@ function Session-Start {
     $base = if ($first -or $SCAN_ALL) { @{} } else { Load-Json $BASELINE }
     $todo = @(); $bad = @(); $big = @()
     foreach ($d in (Installed)) {
+        Check-Deadline
         if (Under-Root $d) { continue }
         try { $sha = Fingerprint $d }
         catch [IO.InvalidDataException] { $big += "$(Safe-Name (Label $d)) ($(Flat $_.Exception.Message 120))"; continue }
