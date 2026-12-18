@@ -4,12 +4,28 @@ All notable changes to `varist-skill-scan-windows` are recorded here. Varist Ski
 ships as two plugins, `varist-skill-scan` and `varist-skill-scan-windows`,
 released together at the same version.
 
-## 0.3.0 - 2026-12-17
+## 0.3.0 - 2026-12-18
 
-First release in the Varist plugin marketplace: the Windows build (Windows PowerShell 5.1)
-preview 0.2.2, with unchanged scanning behaviour.
+First release in the Varist plugin marketplace, for Windows (Windows PowerShell 5.1).
+It replaces the zip preview 0.2.2; see "Moving from the zip preview" in the README.
 
-- Install from the `varist` marketplace (`/plugin install varist-skill-scan-windows@varist`).
-- Renamed from `varist-skill-scan` to `varist-skill-scan-windows`; the setup
-  messages use the new name.
-- Licensed under Apache-2.0.
+- Install from the `varist` marketplace
+  (`/plugin install varist-skill-scan-windows@varist`). Renamed from
+  `varist-skill-scan` to `varist-skill-scan-windows`; the setup messages use the new
+  name. Licensed under Apache-2.0.
+- **Errors ask.** An unexpected error, or a hook running out of time, asks before the
+  skill runs instead of letting it run.
+- **The whole skill is checked.** Tool folders such as `.git`, `node_modules`, `.venv`
+  and `__pycache__` are now packed with the skill, within a size cap. Skills that hold
+  them get a new fingerprint and are checked once more after the upgrade.
+- **Nothing outside the skill is read.** A skill with a link or junction that leads out of it
+  is not uploaded; Claude Code asks before using it.
+- **The right skill is checked.** A `plugin:skill` name is checked against that plugin's
+  own install. A skill whose declared name cannot be read with certainty is checked for
+  every bare skill name, so it cannot pass for a built-in.
+- **Text from a skill reaches Claude quoted**, as data: the analysis summary and skill
+  names.
+- **A manual scan reports a result that is still pending**: it prints `PENDING` and
+  exits 3.
+- **State files** in `%LOCALAPPDATA%\varist-skill-scan\` are written whole, so a hook
+  cut short cannot leave a damaged file.
