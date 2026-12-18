@@ -82,6 +82,12 @@ If you installed the preview from a zip, remove it first, so the two don't both 
 /plugin marketplace remove varist-skill-scan-mac
 ```
 
+An earlier preview installed from a folder is named `varist-skill-scan-preview` instead:
+
+```
+/plugin marketplace remove varist-skill-scan-preview
+```
+
 Then install as above. Your existing verdicts are kept. Skills that hold tool folders such as `.git` or `node_modules` are checked once more, because those folders are now part of the check.
 
 ## Remove
