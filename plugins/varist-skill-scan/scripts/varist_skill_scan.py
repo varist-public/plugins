@@ -495,6 +495,8 @@ INSTALLED_PLUGINS = os.path.expanduser("~/.claude/plugins/installed_plugins.json
 
 
 UNSURE = object()  # a SKILL.md whose declared name cannot be read with certainty
+# Plain values that YAML 1.1 or 1.2 readers take as booleans or null.
+_NOT_TEXT = r"y|n|yes|no|true|false|on|off|null"
 
 
 def _skill_name(md):
@@ -506,23 +508,28 @@ def _skill_name(md):
     A plugin's skill called as 'plugin:skill' is checked by scanning the plugin's whole
     skills folder, so nothing rests on this reader there."""
     try:
-        with open(md, encoding="utf-8-sig", errors="replace") as f:
+        with open(md, encoding="utf-8-sig", errors="replace", newline="") as f:
             head = f.read(65536)
     except OSError:
         return UNSURE
     fm = re.match(r"---[ \t]*\r?\n(?:(.*?)\r?\n)?---[ \t]*(?:\r?\n|\Z)", head, re.S)
     if not fm:
         return UNSURE if head.lstrip().startswith("---") else None
-    lines = (fm.group(1) or "").splitlines()
+    body = fm.group(1) or ""
+    if re.search(
+        r"\r(?!\n)|[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\x85\u2028\u2029\ufeff]", body
+    ):
+        return UNSURE  # a line break or control character other readers may take apart
+    lines = re.split(r"\r?\n", body)
     content = [i for i, line in enumerate(lines) if line.strip() and line[0] != "#"]
     if content and lines[content[0]][0] in " \t":
         return UNSURE  # an indented mapping: keys this reader does not look at
     names = []
     for i in content:
         line = lines[i]
-        if line[0] in " \t":
-            continue  # part of the value above
-        if not re.match(r"[A-Za-z0-9_-]+[ \t]*:(?:[ \t]|$)", line):
+        if line[0] in " \t" or re.match(r"-(?:[ \t]|$)", line):
+            continue  # part of the value above: a continuation or a list item
+        if not re.match(r"[A-Za-z0-9_.-]+[ \t]*:(?:[ \t]|$)", line):
             return UNSURE  # a quoted, escaped, merged or complex key could be name
         if re.match(r"name[ \t]*:", line):
             names.append(i)
@@ -538,7 +545,13 @@ def _skill_name(md):
             return UNSURE  # the value goes on over more lines
     v = re.sub(r"[ \t]+#.*$", "", lines[i].split(":", 1)[1]).strip()
     q = re.fullmatch(r"'([^']*)'|\"([^\"\\]*)\"|([^'\"|>&*!%@`\[{].*)", v)
-    return next(g for g in q.groups() if g is not None) if q else UNSURE
+    if not q:
+        return UNSURE
+    if q.group(3) is not None and not re.fullmatch(r"[A-Za-z][^\s]*(?:[ \t]+\S+)*", v):
+        return UNSURE  # a plain value a YAML reader may take as a number
+    if q.group(3) is not None and re.fullmatch(_NOT_TEXT, v, re.I):
+        return UNSURE  # a plain value a YAML reader may take as true, false or null
+    return next(g for g in q.groups() if g is not None)
 
 
 def _skill_dirs(skills):

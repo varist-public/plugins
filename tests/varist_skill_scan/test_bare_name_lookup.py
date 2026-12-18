@@ -30,6 +30,11 @@ EVIL_FORMS = [
     "name: &n evil",
     "name:\n  evil",
     "name: ev\n\n  il",
+    "description: x\rname: evil",
+    "description: x\u2028name: evil",
+    "description: x\x85name: evil",
+    "name: 0x1F",
+    "name: yes",
 ]
 
 
@@ -81,6 +86,9 @@ def test_the_reader_is_unsure_of_other_forms(front: str, tmp_path: Path) -> None
         ('name: "evil"  # the name', "evil"),
         ("# comment\nname: evil\ndescription: >-\n  a long\n  text", "evil"),
         ("description: give each file a new name", None),
+        ("allowed-tools:\n- Read\n- Bash\nname: evil", "evil"),
+        ("metadata.version: 1\nname: evil", "evil"),
+        ("name: evil-2", "evil-2"),
     ],
 )
 def test_the_reader_is_sure_of_plain_forms(
@@ -119,7 +127,8 @@ def test_an_unreadable_skill_is_not_taken_for_a_built_in(
     finally:
         (hidden / "SKILL.md").chmod(0o644)
 
-    assert proc.stdout or proc.returncode == 2, "allowed without a check"
+    assert proc.returncode == 0, proc.stderr
+    assert json.loads(proc.stdout)["hookSpecificOutput"]["permissionDecision"] == "ask"
 
 
 def test_an_unsure_skill_does_not_hide_a_plugin_namesake(

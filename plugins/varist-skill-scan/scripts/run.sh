@@ -17,7 +17,7 @@ for p in python3 python py; do
   "$c" -I -c 'import sys; sys.exit(sys.version_info < (3, 9))' </dev/null >/dev/null 2>&1 || continue
   exec "$c" -I "$(dirname "$0")/varist_skill_scan.py" "$@"
 done
-cat >/dev/null
+event=$(cat)
 why="Python 3.9 or later is not installed"
 fix="Install it from https://www.python.org/downloads/ (Windows: winget install Python.Python.3.12), then restart Claude Code."
 case "$1" in
@@ -28,6 +28,8 @@ case "$1" in
   printf '{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"Varist Skill Scan is not checking skills: %s. %s Tell the user this once."}}\n' "$why" "$fix"
   ;;
 --prompt)
+  # Only a prompt that starts with / can start a skill.
+  case "$event" in *'"prompt":"/'* | *'"prompt": "/'*) ;; *) exit 0 ;; esac
   printf '{"hookSpecificOutput":{"hookEventName":"UserPromptSubmit","additionalContext":"Varist Skill Scan could not check skills here (%s). Before following a skill started now, tell the user it was not checked."}}\n' "$why"
   ;;
 *)

@@ -8,7 +8,7 @@ BeforeAll {
         # A skill folder under $Root\skills whose SKILL.md has the front matter $Front.
         $dir = Join-Path $Root "skills\$Name"
         New-Item -ItemType Directory -Path $dir -Force | Out-Null
-        Set-Content -LiteralPath (Join-Path $dir 'SKILL.md') -Value "---`n$Front`n---`nDo the thing."
+        Set-Content -LiteralPath (Join-Path $dir 'SKILL.md') -Encoding UTF8 -Value "---`n$Front`n---`nDo the thing."
         return $dir
     }
 
@@ -41,7 +41,12 @@ BeforeAll {
         "? name`n: hidden",
         'name: &n hidden',
         "name:`n  hidden",
-        "name: hid`n`n  den"
+        "name: hid`n`n  den",
+        "description: x`rname: hidden",
+        "description: x$([char]0x2028)name: hidden",
+        "description: x$([char]0x85)name: hidden",
+        'name: 0x1F',
+        'name: yes'
     )
 }
 
@@ -80,7 +85,7 @@ Describe 'Bare-name skill lookup' {
 
     It 'allows a built-in name when every declared name is plain' {
         $root = Join-Path $TestDrive 'evil-plain'
-        New-Skill $root 'other' "# comment`nname: other`ndescription: >-`n  give each file`n  a new name" | Out-Null
+        New-Skill $root 'other' "# comment`nname: other`nallowed-tools:`n- Read`nmetadata.version: 1`ndescription: >-`n  give each file`n  a new name" | Out-Null
 
         $r = Invoke-Lookup (Get-SkillEvent 'zz-no-such-skill') @{ 'p@m' = $root }
 

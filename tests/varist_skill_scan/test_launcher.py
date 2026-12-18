@@ -88,6 +88,13 @@ def test_a_typed_skill_is_flagged_without_a_usable_python(
     assert "was not checked" in reply(proc, "UserPromptSubmit")["additionalContext"]
 
 
+def test_a_prompt_that_starts_no_skill_is_left_alone(tmp_path: Path) -> None:
+    proc = run_sh("--prompt", {"prompt": "fix the build"}, tmp_path, None)
+
+    assert proc.returncode == 0
+    assert proc.stdout == ""
+
+
 def test_session_start_says_checks_are_off(tmp_path: Path) -> None:
     proc = run_sh("--session-start", {}, tmp_path, None)
 

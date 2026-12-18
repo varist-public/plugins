@@ -441,14 +441,16 @@ function Skill-Name($md) {
         if ($head.TrimStart().StartsWith('---')) { return $script:Unsure }
         return $null
     }
-    $lines = @($fm.Groups[1].Value -split '\r?\n')
+    $body = $fm.Groups[1].Value
+    if ($body -match '\r(?!\n)|[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\x85\u2028\u2029\ufeff]') { return $script:Unsure }  # a line break or control character other readers may take apart
+    $lines = @($body -split '\r?\n')
     $content = @(for ($i = 0; $i -lt $lines.Count; $i++) { if ($lines[$i].Trim() -and $lines[$i][0] -ne [char]'#') { $i } })
     if ($content.Count -and ((' ', "`t") -contains $lines[$content[0]][0])) { return $script:Unsure }  # an indented mapping
     $names = @()
     foreach ($i in $content) {
         $line = $lines[$i]
-        if ((' ', "`t") -contains $line[0]) { continue }  # part of the value above
-        if ($line -cnotmatch '\A[A-Za-z0-9_-]+[ \t]*:(?:[ \t]|\z)') { return $script:Unsure }  # a quoted, escaped, merged or complex key could be name
+        if ((' ', "`t") -contains $line[0] -or $line -match '\A-(?:[ \t]|\z)') { continue }  # part of the value above: a continuation or a list item
+        if ($line -cnotmatch '\A[A-Za-z0-9_.-]+[ \t]*:(?:[ \t]|\z)') { return $script:Unsure }  # a quoted, escaped, merged or complex key could be name
         if ($line -cmatch '\Aname[ \t]*:') { $names += $i }
     }
     if (-not $names.Count) { return $null }
@@ -461,6 +463,8 @@ function Skill-Name($md) {
     $v = ($lines[$names[0]].Split(':', 2)[1] -replace '[ \t]+#.*$', '').Trim()
     $q = [regex]::Match($v, '\A(?:''([^'']*)''|"([^"\\]*)"|([^''"|>&*!%@`\[{].*))\z')
     if (-not $q.Success) { return $script:Unsure }
+    if ($q.Groups[3].Success -and $v -cnotmatch '\A[A-Za-z]\S*(?:[ \t]+\S+)*\z') { return $script:Unsure }  # a plain value a YAML reader may take as a number
+    if ($q.Groups[3].Success -and $v -match '\A(?:y|n|yes|no|true|false|on|off|null)\z') { return $script:Unsure }  # a plain value a YAML reader may take as true, false or null
     foreach ($g in 1..3) { if ($q.Groups[$g].Success) { return $q.Groups[$g].Value } }
 }
 function Named-Skills($skills, $short) {
