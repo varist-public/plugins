@@ -9,13 +9,13 @@ released together at the same version.
 First release in the Varist plugin marketplace, for Windows (Windows PowerShell 5.1).
 It replaces the zip preview 0.2.2; see "Moving from the zip preview" in the README.
 
-- **Plugin skills get the full analysis.** The uploaded file is named without the colon
-  in `plugin:skill` (and other characters Windows does not allow in file names), which
-  the full analysis refused, so plugin skills came back "unknown" instead of a verdict.
 - Install from the `varist` marketplace
   (`/plugin install varist-skill-scan-windows@varist`). Renamed from
   `varist-skill-scan` to `varist-skill-scan-windows`; the setup messages use the new
   name. Licensed under Apache-2.0.
+- **Plugin skills get the full analysis.** The uploaded file is named without the colon
+  in `plugin:skill` (and other characters Windows does not allow in file names), which
+  the full analysis refused, so plugin skills came back "unknown" instead of a verdict.
 - **Errors ask.** An unexpected error, or a hook running out of time, asks before the
   skill runs instead of letting it run.
 - **The whole skill is checked.** Tool folders such as `.git`, `node_modules`, `.venv`
