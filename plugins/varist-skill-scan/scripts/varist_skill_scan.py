@@ -494,26 +494,55 @@ def scan(path, quiet=False, wait=900, hde_wait=None):
 INSTALLED_PLUGINS = os.path.expanduser("~/.claude/plugins/installed_plugins.json")
 
 
+UNSURE = object()  # a SKILL.md whose declared name cannot be read with certainty
+
+
 def _skill_name(md):
-    """The name a SKILL.md declares in one plain 'name:' line, or None. Only used to find
-    which folder holds a bare name: a plugin's skill is checked by scanning the plugin's
-    whole skills folder, so nothing rests on this reader for a 'plugin:skill' name."""
+    """The name a SKILL.md declares, None if it declares none (its folder name is used),
+    or UNSURE when this reader cannot be sure: the file cannot be read, its front matter
+    is unusual (a key that is quoted, escaped, merged or indented, a repeated name), or
+    the name is not one plain or simply quoted scalar on one line. An UNSURE skill is
+    taken to match every bare name, so it is scanned rather than taken for a built-in.
+    A plugin's skill called as 'plugin:skill' is checked by scanning the plugin's whole
+    skills folder, so nothing rests on this reader there."""
     try:
         with open(md, encoding="utf-8-sig", errors="replace") as f:
             head = f.read(65536)
     except OSError:
-        return None
+        return UNSURE
     fm = re.match(r"---[ \t]*\r?\n(?:(.*?)\r?\n)?---[ \t]*(?:\r?\n|\Z)", head, re.S)
-    m = fm and re.search(r"^name[ \t]*:(.*)$", fm.group(1) or "", re.M)
-    if not m:
+    if not fm:
+        return UNSURE if head.lstrip().startswith("---") else None
+    lines = (fm.group(1) or "").splitlines()
+    content = [i for i, line in enumerate(lines) if line.strip() and line[0] != "#"]
+    if content and lines[content[0]][0] in " \t":
+        return UNSURE  # an indented mapping: keys this reader does not look at
+    names = []
+    for i in content:
+        line = lines[i]
+        if line[0] in " \t":
+            continue  # part of the value above
+        if not re.match(r"[A-Za-z0-9_-]+[ \t]*:(?:[ \t]|$)", line):
+            return UNSURE  # a quoted, escaped, merged or complex key could be name
+        if re.match(r"name[ \t]*:", line):
+            names.append(i)
+    if not names:
         return None
-    v = re.sub(r"[ \t]+#.*$", "", m.group(1)).strip()
+    if len(names) > 1:
+        return UNSURE
+    i = names[0]
+    for line in lines[i + 1 :]:
+        if line.strip() and line[0] not in " \t":
+            break
+        if line.strip():
+            return UNSURE  # the value goes on over more lines
+    v = re.sub(r"[ \t]+#.*$", "", lines[i].split(":", 1)[1]).strip()
     q = re.fullmatch(r"'([^']*)'|\"([^\"\\]*)\"|([^'\"|>&*!%@`\[{].*)", v)
-    return next(g for g in q.groups() if g is not None) if q else None
+    return next(g for g in q.groups() if g is not None) if q else UNSURE
 
 
-def _named(skills, short):
-    """Skill folders under skills named short, by folder name or by their SKILL.md."""
+def _skill_dirs(skills):
+    """(folder, SKILL.md) for each skill folder directly under skills."""
     try:
         entries = os.listdir(skills)
     except OSError:
@@ -521,9 +550,27 @@ def _named(skills, short):
     out = []
     for e in entries:
         md = os.path.join(skills, e, "SKILL.md")
-        if os.path.isfile(md) and (e == short or _skill_name(md) == short):
-            out.append(os.path.realpath(os.path.join(skills, e)))
+        if os.path.isfile(md):
+            out.append((os.path.join(skills, e), md))
     return out
+
+
+def _named(skills, short):
+    """Skill folders under skills named short, by folder name or by their SKILL.md."""
+    return [
+        os.path.realpath(d)
+        for d, md in _skill_dirs(skills)
+        if os.path.basename(d) == short or _skill_name(md) == short
+    ]
+
+
+def _unsure(skills):
+    """Skill folders under skills whose declared name cannot be read with certainty."""
+    return [
+        os.path.realpath(d)
+        for d, md in _skill_dirs(skills)
+        if _skill_name(md) is UNSURE
+    ]
 
 
 def _installs():
@@ -553,28 +600,33 @@ def find_skills(n):
     'plugin:skill': each install of that plugin, as Claude Code's installed_plugins.json
     lists them (see _plugin_target). 'skill': the user's or the project's skill of that
     name; if neither exists, each installed plugin holding a skill or command of that name;
-    then the Claude desktop app's skill folders."""
+    then the Claude desktop app's skill folders. Skills whose declared name cannot be read
+    with certainty (see _skill_name) are added from every place searched, so that a bare
+    name is taken for a built-in only when no skill folder can hold it."""
     plugin, colon, short = n.rpartition(":")
     if not short or short in (".", "..") or "/" in short or "\\" in short:
         return []
     if colon:
         mine = [root for key, root in _installs() if key.split("@")[0] == plugin]
         return sorted({_plugin_target(root, short) for root in mine})
-    own = _named(os.path.expanduser("~/.claude/skills"), short)
-    own += _named("./.claude/skills", short)
-    if own:
-        return sorted(set(own))
-    out = [
-        _plugin_target(root, short)
-        for _, root in _installs()
-        if _named(os.path.join(root, "skills"), short)
-        or os.path.isfile(os.path.join(root, "commands", short + ".md"))
-    ]
-    if not out:
+    mine = (os.path.expanduser("~/.claude/skills"), "./.claude/skills")
+    found = [d for skills in mine for d in _named(skills, short)]
+    unsure = [d for skills in mine for d in _unsure(skills)]
+    if not found:
+        for _, root in _installs():
+            skills = os.path.join(root, "skills")
+            if _named(skills, short) or os.path.isfile(
+                os.path.join(root, "commands", short + ".md")
+            ):
+                found.append(_plugin_target(root, short))
+            elif _unsure(skills):
+                unsure.append(_plugin_target(root, short))
+    if not found:
         desk = os.path.expanduser("~/Library/Application Support/Claude/**/skills/")
         for d in glob.glob(desk, recursive=True):
-            out += _named(d, short)
-    return sorted(set(out))
+            found += _named(d, short)
+            unsure += _unsure(d)
+    return sorted(set(found + unsure))
 
 
 def scan_worst(paths):
