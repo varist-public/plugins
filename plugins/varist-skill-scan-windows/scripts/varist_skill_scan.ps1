@@ -323,7 +323,10 @@ function Submit([byte[]]$data, $name) {
     $mp = [Net.Http.MultipartFormDataContent]::new()
     $bc = [Net.Http.ByteArrayContent]::new($data)
     $bc.Headers.ContentType = [Net.Http.Headers.MediaTypeHeaderValue]::Parse('application/zip')
-    $mp.Add($bc, 'file', "$name.zip")
+    # The analysis refuses file names with characters Windows does not allow in file
+    # names, such as the colon in 'plugin:skill'.
+    $safe = $name -replace '[<>:"/\\|?*\x00-\x1f\x7f]', '_'
+    $mp.Add($bc, 'file', "$safe.zip")
     return (Api 'POST' "$BASE/api/v1/files" $mp).id  # known-threat check runs on upload
 }
 

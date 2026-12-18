@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import json
 import threading
 import zipfile
 from collections.abc import Iterator
@@ -57,8 +58,9 @@ def api() -> Iterator[str]:
         ("two\r\nlines", "two__lines.zip"),
         ('evil"; name="x', "evil_; name=_x.zip"),
         ("þýðing", "þýðing.zip"),
+        ("a<b>c|d?e*f", "a_b_c_d_e_f.zip"),
     ],
-    ids=["quote", "crlf", "param", "non-ascii"],
+    ids=["quote", "crlf", "param", "non-ascii", "windows-reserved"],
 )
 def test_folder_name_cannot_break_the_upload(
     tmp_path: Path, api: str, folder: str, filename: str
@@ -92,3 +94,35 @@ def test_folder_name_cannot_break_the_upload(
     assert isinstance(payload, bytes)
     [entry] = zipfile.ZipFile(io.BytesIO(payload)).namelist()
     assert entry.endswith("/SKILL.md")
+
+
+def test_a_plugin_skill_is_uploaded_without_the_colon(tmp_path: Path, api: str) -> None:
+    """The analysis refuses a colon in a file name, as in 'plugin:skill'."""
+    home = tmp_path / "home"
+    root = home / ".claude" / "plugins" / "cache" / "m" / "tools" / "1.0.0"
+    skill = root / "skills" / "pdf"
+    skill.mkdir(parents=True)
+    (skill / "SKILL.md").write_text("---\nname: pdf\n---\n")
+    registry = home / ".claude" / "plugins" / "installed_plugins.json"
+    registry.write_text(
+        json.dumps({"plugins": {"tools@m": [{"installPath": str(root)}]}})
+    )
+
+    proc = run(
+        "--hook",
+        {"tool_name": "Skill", "tool_input": {"skill": "tools:pdf"}},
+        tmp_path / "state",
+        home,
+        VARIST_BASE_URL=api,
+        VARIST_SKILL_SCAN_KEY="test-key",
+    )
+
+    assert proc.returncode == 2, proc.stderr
+    [(ctype, body)] = FakeApi.uploads
+    form = message_from_bytes(
+        f"Content-Type: {ctype}\r\n\r\n".encode() + body, policy=policy.HTTP
+    )
+    assert isinstance(form, EmailMessage)
+    [part] = form.iter_parts()
+    # A plugin skill is checked with its whole skills folder, labelled tools:skills.
+    assert part.get_filename() == "tools_skills.zip"
