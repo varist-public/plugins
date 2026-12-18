@@ -51,7 +51,7 @@ def test_session_start_survives_a_damaged_cache(tmp_path: Path) -> None:
         ("pending.json", {"x": {"skill": "pdf", "aid": "a1", "t": "noon"}}),
         ("pending.json", {"x": "pdf"}),
         ("pending.json", ["pdf"]),
-        ("verdicts.json", {"x": {"verdict": "clean"}}),  # no action
+        ("verdicts.json", {"x": {"verdict": "harmless"}}),  # a verdict 0.3.0 lacks
         ("verdicts.json", ["pdf"]),
     ],
     ids=[
@@ -63,7 +63,7 @@ def test_session_start_survives_a_damaged_cache(tmp_path: Path) -> None:
         "pending-text-time",
         "pending-not-a-dict",
         "pending-list",
-        "verdicts-no-action",
+        "verdicts-unknown-verdict",
         "verdicts-list",
     ],
 )

@@ -363,8 +363,9 @@ def _load(f, need=()):
 
 
 def _cache():
-    """Verdicts by sha256."""
-    return _load(CACHE, ("verdict", "action"))
+    """Verdicts by sha256. The action follows from the verdict, which tidy() keeps to
+    known words, so an entry needs only a verdict."""
+    return _load(CACHE, ("verdict",))
 
 
 def _running():
