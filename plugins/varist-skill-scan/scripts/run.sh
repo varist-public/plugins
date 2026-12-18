@@ -28,7 +28,8 @@ case "$1" in
   printf '{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"Varist Skill Scan is not checking skills: %s. %s Tell the user this once."}}\n' "$why" "$fix"
   ;;
 --prompt)
-  # Only a prompt that starts with / (after white space, as the script reads it) can start a skill.
+  # Only a prompt that starts with / can start a skill. This skips spaces, tabs and the
+  # escapes \n, \r and \t before it; rarer white space is not matched, so no note.
   printf '%s' "$event" | grep -Eq '"prompt"[[:space:]]*:[[:space:]]*"([[:space:]]|\\[nrt])*/' || exit 0
   printf '{"hookSpecificOutput":{"hookEventName":"UserPromptSubmit","additionalContext":"Varist Skill Scan could not check skills here (%s). Before following a skill started now, tell the user it was not checked."}}\n' "$why"
   ;;

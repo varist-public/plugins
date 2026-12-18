@@ -1,4 +1,4 @@
-# The packer reads only the skill, all of it, and stops at the size cap (issue 10).
+# The packer reads only the skill, all of it, and stops at the size cap.
 
 BeforeAll {
     . (Join-Path $PSScriptRoot 'HookHelpers.ps1')

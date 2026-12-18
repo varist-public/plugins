@@ -1,4 +1,4 @@
-"""A hook answers before its timeout, however long the API takes (issue 11)."""
+"""A hook answers before its timeout, however long the API takes."""
 
 from __future__ import annotations
 

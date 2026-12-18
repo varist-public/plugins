@@ -851,7 +851,7 @@ def session_start():
         nokey = False
     except RuntimeError:
         nokey = True
-    cache = json.load(open(CACHE)) if os.path.exists(CACHE) else {}
+    cache = _load(CACHE)
     first = not os.path.exists(BASELINE)
     base = {} if first or SCAN_ALL else _load(BASELINE)
     todo, bad, big = [], [], []
@@ -1343,6 +1343,25 @@ def run_hook(mode, body):
     sys.exit(done["code"])
 
 
+# A manual scan's line and exit code for each action.
+MANUAL = {
+    "block": ("✖ BLOCK", 2),
+    "ask": ("? ASK", 1),
+    "allow": ("✔ ALLOW", 0),
+    "pending": ("… PENDING", 3),  # still being checked; run it again later
+}
+
+
+def manual_report(r):
+    """The line a manual scan prints for result `r`, and its exit code."""
+    icon, code = MANUAL[r["action"]]
+    cached = " [cached]" if r.get("cached") else ""
+    return (
+        f"{icon}  {r['skill']}: {r['verdict']} ({r.get('confidence') or '-'}){cached}",
+        code,
+    )
+
+
 if __name__ == "__main__":
     hooks = {
         "--hook": hook,
@@ -1376,9 +1395,6 @@ if __name__ == "__main__":
     if sys.argv[1:2] == ["--scan-new"]:
         scan_new(sys.argv[2:])
         sys.exit(0)
-    r = scan(sys.argv[1])
-    icon = {"block": "✖ BLOCK", "ask": "? ASK", "allow": "✔ ALLOW"}[r["action"]]
-    print(
-        f"{icon}  {r['skill']}: {r['verdict']} ({r.get('confidence') or '-'}){' [cached]' if r.get('cached') else ''}"
-    )
-    sys.exit({"block": 2, "ask": 1, "allow": 0}[r["action"]])
+    line, code = manual_report(scan(sys.argv[1]))
+    print(line)
+    sys.exit(code)

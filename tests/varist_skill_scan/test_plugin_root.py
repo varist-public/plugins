@@ -1,4 +1,4 @@
-"""The hook skips only the plugin itself, not folders named like it (issue 6)."""
+"""The hook skips only the plugin itself, not folders named like it."""
 
 from __future__ import annotations
 

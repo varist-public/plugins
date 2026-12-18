@@ -1,4 +1,4 @@
-# Text a skill can steer reaches Claude quoted or reduced to safe characters (issue 9).
+# Text a skill can steer reaches Claude quoted or reduced to safe characters.
 
 BeforeAll {
     . (Join-Path $PSScriptRoot 'HookHelpers.ps1')

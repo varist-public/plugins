@@ -1,4 +1,4 @@
-# The hook skips only the plugin itself, not folders whose names start like it (issue 6).
+# The hook skips only the plugin itself, not folders whose names start like it.
 
 BeforeAll {
     . (Join-Path $PSScriptRoot 'HookHelpers.ps1')

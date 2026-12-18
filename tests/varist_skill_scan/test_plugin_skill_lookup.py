@@ -1,4 +1,4 @@
-"""A 'plugin:skill' name is checked against that plugin's own skills (issue 8)."""
+"""A 'plugin:skill' name is checked against that plugin's own skills."""
 
 from __future__ import annotations
 
