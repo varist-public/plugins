@@ -11,6 +11,9 @@ preview 0.2.1; see "Moving from the zip preview" in the README.
 
 - Install from the `varist` marketplace (`/plugin install varist-skill-scan@varist`).
   Licensed under Apache-2.0.
+- **Plugin skills get the full analysis.** The uploaded file is named without the colon
+  in `plugin:skill` (and other characters Windows does not allow in file names), which
+  the full analysis refused, so plugin skills came back "unknown" instead of a verdict.
 - **Errors ask.** An unexpected error, or a hook running out of time, asks before the
   skill runs instead of letting it run.
 - **The whole skill is checked.** Tool folders such as `.git`, `node_modules`, `.venv`
@@ -30,3 +33,5 @@ preview 0.2.1; see "Moving from the zip preview" in the README.
 - **Verdicts and the state of background checks** in `~/.cache/varist-skill-scan/` are
   written readable only by you (they were readable by others on most Macs), and a
   damaged `verdicts.json` no longer stops the startup check.
+- **Moving from the preview works.** Background results the preview left behind no
+  longer break the next prompt.
