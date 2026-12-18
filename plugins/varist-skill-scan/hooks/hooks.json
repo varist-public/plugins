@@ -1,0 +1,16 @@
+{
+  "hooks": {
+    "SessionStart": [
+      {"hooks": [{"type": "command", "command": "sh \"${CLAUDE_PLUGIN_ROOT}/scripts/run.sh\" --session-start", "timeout": 60, "statusMessage": "Varist: checking installed skills…"}]}
+    ],
+    "PreToolUse": [
+      {"matcher": "Skill", "hooks": [{"type": "command", "command": "sh \"${CLAUDE_PLUGIN_ROOT}/scripts/run.sh\" --hook", "timeout": 900, "statusMessage": "Varist: checking skill…"}]}
+    ],
+    "UserPromptSubmit": [
+      {"hooks": [{"type": "command", "command": "sh \"${CLAUDE_PLUGIN_ROOT}/scripts/run.sh\" --prompt", "timeout": 900, "statusMessage": "Varist: checking…"}]}
+    ],
+    "PostToolUse": [
+      {"hooks": [{"type": "command", "command": "sh \"${CLAUDE_PLUGIN_ROOT}/scripts/run.sh\" --post", "timeout": 30}]}
+    ]
+  }
+}

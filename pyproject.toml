@@ -23,6 +23,11 @@ target-version = "py39"
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B"]
 
+[tool.ruff.lint.per-file-ignores]
+# The Skill Scan preview script is kept as delivered: long lines and import order
+# are fixed when it is split into modules.
+"plugins/varist-skill-scan/scripts/varist_skill_scan.py" = ["E501", "I001"]
+
 [tool.mypy]
 strict = true
 files = ["scripts", "tests"]
