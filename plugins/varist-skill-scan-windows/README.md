@@ -1,4 +1,4 @@
-# Varist Skill Scan for Claude Code on Windows (early preview)
+# Varist Skill Scan for Claude Code on Windows (preview)
 
 Every agent skill and plugin is checked by Varist Skill Scan when Claude Code first uses it.
 
@@ -33,6 +33,15 @@ The skill is never run during the check. Only the zipped skill is sent to Varist
 
 To change the key or settings later: run `/plugin`, open `varist-skill-scan-windows` under Installed, and choose Configure.
 
+## How a skill is checked
+
+1. Claude Code is about to use a skill, or a new or changed skill turns up at startup.
+2. The plugin zips the skill's folder (for a plugin, its `skills` folder, or the whole plugin for a command or a plugin without one) and sends the zip to Varist.
+3. Varist's malware engine checks it against known threats. That takes seconds, and a known threat is blocked right away.
+4. If nothing is found, a full analysis of the skill's content follows, usually about a minute. Its verdict is kept, so an unchanged skill is not checked again.
+
+Checked: your own skills (`%USERPROFILE%\.claude\skills`), a project's skills (`.claude\skills`), the skills and commands of installed plugins, and skills added in the Claude desktop app.
+
 ## What it does
 
 | When | What happens |
@@ -40,10 +49,10 @@ To change the key or settings later: run `/plugin`, open `varist-skill-scan-wind
 | Claude Code starts | New or changed skills and plugins are checked in the background. Startup is not delayed. |
 | Claude uses a skill | Checked when it loads. Known threats are blocked in seconds. |
 | You type `/skill-name` | Checked before your prompt goes through. |
-| A background check finishes | Claude is told at its next step, even in the middle of a long task, and you see the result. |
+| A background check finishes | You get a Windows notification. Claude is told the next time it uses a skill or you send a prompt. |
 | You say "scan my skills" | Every installed skill is checked in the background. |
 
-Known threats are stopped in seconds. By default you never wait: a new skill runs while the full analysis finishes in the background (usually about a minute). If it turns out malicious, you get a Windows notification, Claude is told, and the skill is blocked from then on. An unchanged skill is not checked again.
+Known threats are stopped in seconds. By default you never wait: a new skill runs while the full analysis finishes in the background (usually about a minute). If it turns out malicious, you get a Windows notification, Claude is told at its next skill use or your next prompt, and the skill is blocked from then on. An unchanged skill is not checked again.
 
 **Strict mode** closes that gap: the first use of a new skill waits for the full verdict, so nothing runs before it is checked. Skills already checked stay instant. To turn it on: run `/plugin`, open `varist-skill-scan-windows` under Installed, choose Configure and set Strict mode to on. Recommended where security matters more than speed.
 
@@ -52,25 +61,36 @@ Skills you already had are checked the first time they are used. To check them a
 ## Security
 
 - **Your API key** goes into Claude Code's own install dialog and is kept in Claude Code's own secure store. The plugin never writes it to disk, never logs it and never shows it to Claude.
-- **What is sent:** only the zipped skill, over HTTPS, to console.varist.io. Nothing else from your machine or your conversations.
+- **What is sent:** only the zipped skill and its name, over HTTPS, to console.varist.io, under your Varist account. Files outside the skill are never read: a skill with a link or junction that leads out of it is not uploaded, and Claude Code asks you before using it. Nothing else from your machine or your conversations is sent.
 - **Nothing is run:** Varist analyses the skill without executing it.
 - **Stored on your PC** in `%LOCALAPPDATA%\varist-skill-scan\`: verdicts, an audit log of every check, and the state of background checks. No secrets.
 
-## Known limits (preview)
+## Known limits
 
 - A skill's one-line description is read by Claude Code at startup, before the check.
 - Unless strict mode is on, the first use of a brand-new skill is not held back while the full analysis runs. If it then turns out malicious, Claude is told to stop following it.
 - Code a skill downloads while it runs (for example with `npx`) is not checked.
 - Skills built into Claude Code are not checked.
 - If Varist can't be reached, you are asked instead of blocked.
+- A verdict that finishes in the background reaches Claude at its next skill use or your next prompt, not in the middle of a task. (On Mac it arrives at Claude's next step.)
 
-## Early preview: please report
+## Preview: please report
 
 This Windows version is new. If something looks wrong, send us:
 - what you did and what Claude Code showed,
 - the files `worker.log` and `audit.log` from `%LOCALAPPDATA%\varist-skill-scan\` (they contain no secrets).
 
 If your company blocks PowerShell scripts with a group policy, the checks cannot run; you are then not protected, so tell us.
+
+## Moving from the zip preview (0.2.x)
+
+If you installed the preview from a zip, remove it first, so the two don't both check every skill:
+
+```
+/plugin marketplace remove varist-skill-scan-windows
+```
+
+Then install as above. Your existing verdicts are kept. Skills that hold tool folders such as `.git` or `node_modules` are checked once more, because those folders are now part of the check.
 
 ## Remove
 
