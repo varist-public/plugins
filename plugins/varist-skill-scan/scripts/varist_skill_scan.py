@@ -495,6 +495,8 @@ INSTALLED_PLUGINS = os.path.expanduser("~/.claude/plugins/installed_plugins.json
 
 
 UNSURE = object()  # a SKILL.md whose declared name cannot be read with certainty
+# Plain values this reader takes as text for certain (see _skill_name).
+_TEXT = r"[A-Za-z]\S*(?:[ \t]+\S+)*|[0-9]+[A-Za-z][A-Za-z0-9-]*"
 # Plain values that YAML 1.1 or 1.2 readers take as booleans, null or numbers.
 _NOT_TEXT = r"y|n|yes|no|true|false|on|off|null|~|[-+]?(?:[0-9][0-9_]*(?::[0-5]?[0-9])*(?:\.[0-9_]*)?(?:[eE][-+]?[0-9]+)?|\.[0-9_]+(?:[eE][-+]?[0-9]+)?|0[xX][0-9a-fA-F_]+|0[oO]?[0-7_]+|0[bB][01_]+|\.(?:inf|Inf|INF|nan|NaN|NAN))"
 
@@ -547,10 +549,14 @@ def _skill_name(md):
     q = re.fullmatch(r"'([^']*)'|\"([^\"\\]*)\"|([^'\"|>&*!%@`\[{].*)", v)
     if not q:
         return UNSURE
-    if q.group(3) is not None and re.fullmatch(_NOT_TEXT, v, re.I):
-        return (
-            UNSURE  # a plain value a YAML reader may take as a boolean, null or number
-        )
+    # A plain value is text for certain only if it starts with a letter, or is digits
+    # then a letter then letters, digits and hyphens (1password), and is not a value a
+    # YAML reader takes as a boolean, null or number. Anything else, a date or a
+    # timestamp among them, is unsure.
+    if q.group(3) is not None and (
+        not re.fullmatch(_TEXT, v) or re.fullmatch(_NOT_TEXT, v, re.I)
+    ):
+        return UNSURE
     return next(g for g in q.groups() if g is not None)
 
 

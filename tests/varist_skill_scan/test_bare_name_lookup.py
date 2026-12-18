@@ -37,7 +37,17 @@ EVIL_FORMS = [
 
 # Plain names a YAML reader may take as a number, boolean or null, not as text: the
 # reader is unsure of them, so they match every name.
-NOT_TEXT_FORMS = ["name: 0x1F", "name: 1e3", "name: yes", "name: ~", "name: .inf"]
+NOT_TEXT_FORMS = [
+    "name: 0x1F",
+    "name: 1e3",
+    "name: yes",
+    "name: ~",
+    "name: .inf",
+    "name: 2024-01-01",
+    "name: 2024-01-01T10:00:00Z",
+    "name: 12:30",
+    "name: -evil",
+]
 
 
 @pytest.fixture

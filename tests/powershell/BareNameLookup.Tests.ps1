@@ -49,7 +49,9 @@ BeforeAll {
         # Plain names a YAML reader may take as a number, boolean or null: unsure, so
         # they match every name.
         'name: 0x1F',
-        'name: yes'
+        'name: yes',
+        'name: 2024-01-01',
+        'name: 2024-01-01T10:00:00Z'
     )
 }
 
