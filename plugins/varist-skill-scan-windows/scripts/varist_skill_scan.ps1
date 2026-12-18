@@ -192,7 +192,8 @@ function Save-Json($f, $h) {
     $tmp = "$f.$([guid]::NewGuid().ToString('N')).tmp"
     try {
         [IO.File]::WriteAllText($tmp, (ConvertTo-Json $h -Depth 8), [Text.UTF8Encoding]::new($false))
-        if ([IO.File]::Exists($f)) { [IO.File]::Replace($tmp, $f, [NullString]::Value)  # $null would arrive as '' and be refused } else { [IO.File]::Move($tmp, $f) }
+        # [NullString]::Value: a $null backup path would arrive as '' and be refused.
+        if ([IO.File]::Exists($f)) { [IO.File]::Replace($tmp, $f, [NullString]::Value) } else { [IO.File]::Move($tmp, $f) }
     } finally {
         if ([IO.File]::Exists($tmp)) { [IO.File]::Delete($tmp) }
     }
