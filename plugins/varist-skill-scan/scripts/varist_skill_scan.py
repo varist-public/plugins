@@ -381,7 +381,8 @@ def _pending(sha, **kw):
     """Update (or with no kw, drop) the pending entry for one skill version."""
     p = _load(PENDING)
     if kw:
-        p[sha] = {**p.get(sha, {}), **kw}
+        old = p.get(sha)  # an older version may have left another shape here
+        p[sha] = {**(old if isinstance(old, dict) else {}), **kw}
     elif not p.pop(sha, None):
         return
     _save(PENDING, p)

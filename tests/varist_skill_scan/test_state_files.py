@@ -108,3 +108,17 @@ def test_an_older_result_without_a_known_action_is_one_to_ask_about(
     assert proc.returncode == 0, proc.stderr
     assert "ask before using it again" in proc.stdout
     assert not (state / "alerts.json").exists()
+
+
+def test_a_pending_entry_in_another_shape_is_replaced(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An entry under the skill hash that is not a dict is reset, as on Windows."""
+    vss = load_script()
+    pending = tmp_path / "pending.json"
+    pending.write_text(json.dumps({"abc": "pdf"}))
+    monkeypatch.setattr(vss, "PENDING", str(pending))
+
+    vss._pending("abc", aid="a1", t=1.0)
+
+    assert json.loads(pending.read_text()) == {"abc": {"aid": "a1", "t": 1.0}}
