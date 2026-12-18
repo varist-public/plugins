@@ -495,8 +495,8 @@ INSTALLED_PLUGINS = os.path.expanduser("~/.claude/plugins/installed_plugins.json
 
 
 UNSURE = object()  # a SKILL.md whose declared name cannot be read with certainty
-# Plain values that YAML 1.1 or 1.2 readers take as booleans or null.
-_NOT_TEXT = r"y|n|yes|no|true|false|on|off|null"
+# Plain values that YAML 1.1 or 1.2 readers take as booleans, null or numbers.
+_NOT_TEXT = r"y|n|yes|no|true|false|on|off|null|~|[-+]?(?:[0-9][0-9_]*(?::[0-5]?[0-9])*(?:\.[0-9_]*)?(?:[eE][-+]?[0-9]+)?|\.[0-9_]+(?:[eE][-+]?[0-9]+)?|0[xX][0-9a-fA-F_]+|0[oO]?[0-7_]+|0[bB][01_]+|\.(?:inf|Inf|INF|nan|NaN|NAN))"
 
 
 def _skill_name(md):
@@ -547,10 +547,10 @@ def _skill_name(md):
     q = re.fullmatch(r"'([^']*)'|\"([^\"\\]*)\"|([^'\"|>&*!%@`\[{].*)", v)
     if not q:
         return UNSURE
-    if q.group(3) is not None and not re.fullmatch(r"[A-Za-z][^\s]*(?:[ \t]+\S+)*", v):
-        return UNSURE  # a plain value a YAML reader may take as a number
     if q.group(3) is not None and re.fullmatch(_NOT_TEXT, v, re.I):
-        return UNSURE  # a plain value a YAML reader may take as true, false or null
+        return (
+            UNSURE  # a plain value a YAML reader may take as a boolean, null or number
+        )
     return next(g for g in q.groups() if g is not None)
 
 

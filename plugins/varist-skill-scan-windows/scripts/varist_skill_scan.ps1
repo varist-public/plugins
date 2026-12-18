@@ -463,8 +463,7 @@ function Skill-Name($md) {
     $v = ($lines[$names[0]].Split(':', 2)[1] -replace '[ \t]+#.*$', '').Trim()
     $q = [regex]::Match($v, '\A(?:''([^'']*)''|"([^"\\]*)"|([^''"|>&*!%@`\[{].*))\z')
     if (-not $q.Success) { return $script:Unsure }
-    if ($q.Groups[3].Success -and $v -cnotmatch '\A[A-Za-z]\S*(?:[ \t]+\S+)*\z') { return $script:Unsure }  # a plain value a YAML reader may take as a number
-    if ($q.Groups[3].Success -and $v -match '\A(?:y|n|yes|no|true|false|on|off|null)\z') { return $script:Unsure }  # a plain value a YAML reader may take as true, false or null
+    if ($q.Groups[3].Success -and $v -match '\A(?:y|n|yes|no|true|false|on|off|null|~|[-+]?(?:[0-9][0-9_]*(?::[0-5]?[0-9])*(?:\.[0-9_]*)?(?:[eE][-+]?[0-9]+)?|\.[0-9_]+(?:[eE][-+]?[0-9]+)?|0[xX][0-9a-fA-F_]+|0[oO]?[0-7_]+|0[bB][01_]+|\.(?:inf|Inf|INF|nan|NaN|NAN)))\z') { return $script:Unsure }  # a plain value a YAML reader may take as a boolean, null or number
     foreach ($g in 1..3) { if ($q.Groups[$g].Success) { return $q.Groups[$g].Value } }
 }
 function Named-Skills($skills, $short) {

@@ -33,9 +33,11 @@ EVIL_FORMS = [
     "description: x\rname: evil",
     "description: x\u2028name: evil",
     "description: x\x85name: evil",
-    "name: 0x1F",
-    "name: yes",
 ]
+
+# Plain names a YAML reader may take as a number, boolean or null, not as text: the
+# reader is unsure of them, so they match every name.
+NOT_TEXT_FORMS = ["name: 0x1F", "name: 1e3", "name: yes", "name: ~", "name: .inf"]
 
 
 @pytest.fixture
@@ -70,7 +72,7 @@ def test_a_name_in_another_form_is_checked(
     assert "blocked" in proc.stderr
 
 
-@pytest.mark.parametrize("front", EVIL_FORMS)
+@pytest.mark.parametrize("front", EVIL_FORMS + NOT_TEXT_FORMS)
 def test_the_reader_is_unsure_of_other_forms(front: str, tmp_path: Path) -> None:
     vss = load_script()
     md = skill(tmp_path, "s", front) / "SKILL.md"
@@ -89,6 +91,8 @@ def test_the_reader_is_unsure_of_other_forms(front: str, tmp_path: Path) -> None
         ("allowed-tools:\n- Read\n- Bash\nname: evil", "evil"),
         ("metadata.version: 1\nname: evil", "evil"),
         ("name: evil-2", "evil-2"),
+        ("name: 1password", "1password"),
+        ("name: 3d-print", "3d-print"),
     ],
 )
 def test_the_reader_is_sure_of_plain_forms(

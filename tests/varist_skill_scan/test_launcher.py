@@ -30,7 +30,7 @@ def bin_dir(tmp_path: Path, python: str | None) -> Path:
     none, 'stub' for one that fails as the macOS stub does, 'real' for this Python."""
     path = tmp_path / "bin"
     path.mkdir()
-    for tool in ("cat", "dirname", "uname"):
+    for tool in ("cat", "dirname", "grep", "uname"):
         found = shutil.which(tool)
         assert found
         (path / tool).symlink_to(found)
@@ -44,13 +44,13 @@ def bin_dir(tmp_path: Path, python: str | None) -> Path:
 
 
 def run_sh(
-    mode: str, event: dict[str, Any], tmp_path: Path, python: str | None
+    mode: str, event: dict[str, Any] | str, tmp_path: Path, python: str | None
 ) -> subprocess.CompletedProcess[str]:
     home = tmp_path / "home"
     home.mkdir(exist_ok=True)
     return subprocess.run(
         ["/bin/sh", str(RUN_SH), mode],
-        input=json.dumps(event),
+        input=event if isinstance(event, str) else json.dumps(event),
         capture_output=True,
         text=True,
         env={
@@ -80,10 +80,19 @@ def test_a_skill_asks_without_a_usable_python(
 
 
 @pytest.mark.parametrize("python", [None, "stub"])
+@pytest.mark.parametrize(
+    "event",
+    [
+        '{"prompt":"/pdf now"}',
+        '{"prompt": "/pdf now"}',
+        '{"prompt":" /pdf now"}',
+        '{"prompt":"\\n\\t/pdf now"}',
+    ],
+)
 def test_a_typed_skill_is_flagged_without_a_usable_python(
-    tmp_path: Path, python: str | None
+    tmp_path: Path, python: str | None, event: str
 ) -> None:
-    proc = run_sh("--prompt", {"prompt": "/pdf now"}, tmp_path, python)
+    proc = run_sh("--prompt", event, tmp_path, python)
 
     assert "was not checked" in reply(proc, "UserPromptSubmit")["additionalContext"]
 

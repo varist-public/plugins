@@ -26,8 +26,9 @@ BeforeAll {
         }
     }
 
-    # Front matter that a YAML reader takes as name 'hidden', in forms other than one
-    # plain 'name: hidden' line.
+    # Front matter whose name the script cannot be sure of: forms a YAML reader takes as
+    # name 'hidden' other than one plain 'name: hidden' line, and plain names it may take
+    # as a number, boolean or null.
     $script:Forms = @(
         'name: "hidd\x65n"',
         "name: >-`n  hidden",
@@ -45,6 +46,8 @@ BeforeAll {
         "description: x`rname: hidden",
         "description: x$([char]0x2028)name: hidden",
         "description: x$([char]0x85)name: hidden",
+        # Plain names a YAML reader may take as a number, boolean or null: unsure, so
+        # they match every name.
         'name: 0x1F',
         'name: yes'
     )
