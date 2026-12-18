@@ -7,7 +7,8 @@ Saying "scan my skills" checks every installed skill in the background. By hand,
 Hooks never wait for a new verdict unless VARIST_SKILL_SCAN_WAIT (seconds) is set: the scan finishes in the background.
 Each hook answers before its timeout in hooks.json, however long it is set to wait.
 
-Exit codes: 0 clean / allowed, 1 suspicious, 2 malicious (blocks the tool call when used as a hook).
+Exit codes: 0 clean / allowed, 1 suspicious, 2 malicious (blocks the tool call when used as a hook),
+3 still being checked (a manual scan only; run it again later).
 The skill is never executed. Only the zipped package is sent to Varist (HDE, then AITR).
 Verdicts are cached by SHA-256, so an unchanged skill is scanned once.
 """

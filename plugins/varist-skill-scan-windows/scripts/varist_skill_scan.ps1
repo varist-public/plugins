@@ -5,7 +5,8 @@
 # Saying "scan my skills" checks every installed skill in the background. By hand, with VARIST_SKILL_SCAN_KEY set:
 #   powershell -NoProfile -ExecutionPolicy Bypass -File varist_skill_scan.ps1 <skill-folder | skill.zip>
 #   powershell -NoProfile -ExecutionPolicy Bypass -File varist_skill_scan.ps1 scan-all
-# Exit codes: 0 clean / allowed, 1 suspicious, 2 malicious (blocks the tool call when used as a hook).
+# Exit codes: 0 clean / allowed, 1 suspicious, 2 malicious (blocks the tool call when used as a hook),
+# 3 still being checked (a manual scan only; run it again later).
 # The skill is never executed. Only the zipped package is sent to Varist.
 # Verdicts are cached by SHA-256, so an unchanged skill is scanned once.
 # The API key comes from Claude Code (CLAUDE_PLUGIN_OPTION_API_KEY) and is never written to disk.
@@ -191,7 +192,7 @@ function Save-Json($f, $h) {
     $tmp = "$f.$([guid]::NewGuid().ToString('N')).tmp"
     try {
         [IO.File]::WriteAllText($tmp, (ConvertTo-Json $h -Depth 8), [Text.UTF8Encoding]::new($false))
-        if ([IO.File]::Exists($f)) { [IO.File]::Replace($tmp, $f, $null) } else { [IO.File]::Move($tmp, $f) }
+        if ([IO.File]::Exists($f)) { [IO.File]::Replace($tmp, $f, [NullString]::Value)  # $null would arrive as '' and be refused } else { [IO.File]::Move($tmp, $f) }
     } finally {
         if ([IO.File]::Exists($tmp)) { [IO.File]::Delete($tmp) }
     }
