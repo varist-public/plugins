@@ -236,13 +236,27 @@ function Collect-Files($dir, $base, $list, $top) {
             $to = [IO.Path]::GetFullPath($to)
             if ($to -ne $top -and -not $to.StartsWith($top + '\', [StringComparison]::OrdinalIgnoreCase)) { throw (Unchecked-Error "a link leads out of it ($(Safe-Name $rel))") }
             $list.Add(@{ Name = $rel; Link = $target })
-        } else {
+        } elseif (-not (Is-ClaudeMarker $it $top)) {
             $list.Add(@{ Name = $rel; Path = $it.FullName; Length = $it.Length })
         }
     }
     foreach ($it in $items) {
         if ($it.PSIsContainer -and -not (Is-Link $it)) { Collect-Files $it.FullName $base $list $top }
     }
+}
+function Is-ClaudeMarker($it, [string]$top) {
+    # Claude Code writes these into a plugin's install folder: one .in_use\<pid> file per
+    # running session, and .orphaned_at once the install is replaced. Packed, they would
+    # change a plugin's hash with every new session, so each would be analysed again.
+    # Only an exact match at the top of the folder being packed is left out, so nothing
+    # else can hide there.
+    $dir = [IO.Path]::GetDirectoryName($it.FullName)
+    if ($dir -eq $top -and $it.Name -eq '.orphaned_at') { $re = '^[0-9]{10,16}\s*$'; $cap = 32 }
+    elseif ($dir -eq (Join-Path $top '.in_use') -and $it.Name -cmatch '^[0-9]+$') { $re = '^\{"pid":[0-9]{1,10},"procStart":"[^"\\\x00-\x1f]{1,64}"\}\s*$'; $cap = 256 }
+    else { return $false }
+    if ($it.Length -gt $cap) { return $false }
+    try { $text = [Text.Encoding]::ASCII.GetString((Read-Capped $it.FullName $cap)) } catch { return $false }
+    return $text -cmatch $re
 }
 function Read-Capped($path, [long]$room) {
     # At most $room + 1 bytes of a file, so a caller can tell when the cap is passed.

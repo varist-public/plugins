@@ -241,10 +241,35 @@ def _unlisted(e):
     raise Unchecked(f"a folder could not be read ({e.strerror or e})")
 
 
+# Claude Code writes these into a plugin's install folder: one .in_use/<pid> file per
+# running session, and .orphaned_at once the install is replaced. Packed, they would
+# change a plugin's hash with every new session, so each would be analysed again.
+_IN_USE = re.compile(rb'\{"pid":\d{1,10},"procStart":"[^"\\\x00-\x1f]{1,64}"\}\s*')
+_ORPHANED = re.compile(rb"\d{10,16}\s*")
+
+
+def _claude_marker(top, root, name, p):
+    """Is file p (name in folder root) one of Claude Code's own markers at the top of the
+    folder being packed? Only an exact match is left out, so nothing else can hide there."""
+    if root == top and name == ".orphaned_at":
+        pattern, cap = _ORPHANED, 32
+    elif root == os.path.join(top, ".in_use") and name.isascii() and name.isdigit():
+        pattern, cap = _IN_USE, 256
+    else:
+        return False
+    try:
+        if os.lstat(p).st_size > cap:
+            return False
+        return bool(pattern.fullmatch(_read_capped(p, cap)))
+    except OSError:
+        return False
+
+
 def pack(path):
     """Zip a skill folder in memory with fixed timestamps, so the hash only changes when
     the content does: each folder's files, then its subfolders, by name. Every folder
-    goes in, hidden and tool folders too. A link is never followed: it goes in as an
+    goes in, hidden and tool folders too, except Claude Code's own markers (see
+    _claude_marker). A link is never followed: it goes in as an
     entry holding its target, and one that leads out of the folder being packed makes
     the skill Unchecked, as what it points to would not be checked with it. Anything
     but files, folders and links (a pipe, a device) is left out. Raises TooBig, before
@@ -277,7 +302,7 @@ def pack(path):
                         f"a link leads out of it ({safe_name(os.path.relpath(p, base))})"
                     )
                 entries.append((os.path.relpath(p, base), p, os.readlink(p)))
-            elif stat.S_ISREG(mode):
+            elif stat.S_ISREG(mode) and not _claude_marker(path, root, n, p):
                 entries.append((os.path.relpath(p, base), p, None))
     if sum(os.lstat(p).st_size for _, p, link in entries if link is None) > MAX_BYTES:
         raise TooBig()
