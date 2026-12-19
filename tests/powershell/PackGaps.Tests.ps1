@@ -143,3 +143,39 @@ Describe 'Packing a skill' {
         }
     }
 }
+
+Describe "Claude Code's marker files" {
+    BeforeAll {
+        $script:InUse = '{"pid":54466,"procStart":"Sat Dec 19 08:42:49 2026"}'
+        function New-TestPlugin([string]$Name) {
+            $plugin = New-TestSkill $Name
+            New-Item -ItemType Directory -Path (Join-Path $plugin '.in_use') -Force | Out-Null
+            return $plugin
+        }
+    }
+
+    It 'leaves them out, so a new session does not change the hash' {
+        $plugin = New-TestPlugin 'markers'
+        Set-Content -LiteralPath (Join-Path $plugin '.in_use\54466') -Value $InUse -NoNewline
+        Set-Content -LiteralPath (Join-Path $plugin '.orphaned_at') -Value '1797604099369' -NoNewline
+
+        $names = @((Get-Package $plugin).Keys)
+
+        $names | Should -Not -Contain 'markers/.in_use/54466'
+        $names | Should -Not -Contain 'markers/.orphaned_at'
+        $names | Should -Contain 'markers/SKILL.md'
+    }
+
+    It 'checks a file there that is not an exact marker' {
+        $plugin = New-TestPlugin 'not-markers'
+        Set-Content -LiteralPath (Join-Path $plugin '.in_use\54466') -Value "$InUse`nimport os" -NoNewline
+        Set-Content -LiteralPath (Join-Path $plugin '.in_use\payload.py') -Value $InUse -NoNewline
+        Set-Content -LiteralPath (Join-Path $plugin '.orphaned_at') -Value '1797604099369; rm -rf ~' -NoNewline
+
+        $names = @((Get-Package $plugin).Keys)
+
+        $names | Should -Contain 'not-markers/.in_use/54466'
+        $names | Should -Contain 'not-markers/.in_use/payload.py'
+        $names | Should -Contain 'not-markers/.orphaned_at'
+    }
+}
