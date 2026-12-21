@@ -7,6 +7,11 @@ may lag behind the macOS one.
 
 ## Unreleased
 
+- **Background results stay in their own session.** A finished background check is
+  reported in the session that started it, as a status line, and Claude is no longer
+  asked to repeat it in the middle of other work. A skill found unsafe is still
+  reported in every session. A summary with skills that could not be checked says how
+  to try again.
 - **Plugin skills get the full analysis.** The uploaded file is named without the colon
   in `plugin:skill` (and other characters Windows does not allow in file names), which
   the full analysis refused, so plugin skills came back "unknown" instead of a verdict.
