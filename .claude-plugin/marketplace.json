@@ -1,0 +1,21 @@
+{
+  "name": "varist",
+  "owner": {
+    "name": "Varist"
+  },
+  "metadata": {
+    "description": "Public Claude Code plugins from Varist."
+  },
+  "plugins": [
+    {
+      "name": "varist-skill-scan",
+      "source": "./plugins/varist-skill-scan",
+      "description": "Varist Skill Scan for macOS: checks agent skills and plugins for malware before Claude Code uses them."
+    },
+    {
+      "name": "varist-skill-scan-windows",
+      "source": "./plugins/varist-skill-scan-windows",
+      "description": "Varist Skill Scan for Windows: checks agent skills and plugins for malware before Claude Code uses them."
+    }
+  ]
+}

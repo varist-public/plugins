@@ -1,0 +1,6 @@
+# Default owner: every plugin and file not listed below.
+* @helgiskuli
+
+# Varist Skill Scan (macOS and Windows builds) is owned by Halli.
+/plugins/varist-skill-scan/ @hallithb
+/plugins/varist-skill-scan-windows/ @hallithb

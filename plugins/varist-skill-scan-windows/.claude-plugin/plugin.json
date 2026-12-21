@@ -1,0 +1,32 @@
+{
+  "name": "varist-skill-scan-windows",
+  "version": "0.3.0",
+  "description": "Varist Skill Scan for Windows: checks every agent skill and plugin for malware when Claude Code first uses it. Malicious skills are blocked, suspicious ones ask first, clean ones run. Known threats are stopped in seconds; the full analysis finishes in the background, or before first use in strict mode. Say \"scan my skills\" to check everything installed. Uses the PowerShell built into Windows; needs only a Varist API key, kept in Claude Code's secure store.",
+  "author": {
+    "name": "Varist"
+  },
+  "license": "Apache-2.0",
+  "keywords": [
+    "varist",
+    "security",
+    "skills",
+    "hooks",
+    "windows"
+  ],
+  "userConfig": {
+    "api_key": {
+      "type": "string",
+      "title": "Varist API key",
+      "description": "Your Varist API key. Stored securely by Claude Code.",
+      "required": true,
+      "sensitive": true
+    },
+    "strict_mode": {
+      "type": "boolean",
+      "title": "Strict mode",
+      "description": "Wait for the full verdict (about a minute) the first time a new skill is used, instead of letting it run while the check finishes. Recommended where security matters more than speed.",
+      "required": false,
+      "default": false
+    }
+  }
+}

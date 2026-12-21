@@ -1,0 +1,120 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  # Pull requests share a group per branch, so a new push cancels the old run;
+  # each push to main gets its own group, so every merge keeps its run.
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  changes:
+    # Whether a pull request touches anything but docs and the licence. When it
+    # doesn't, the test jobs below still report, so the required checks pass, but run
+    # no tests. Fails closed: if this job fails, its output is empty and the tests run.
+    name: What changed
+    runs-on: ubuntu-latest
+    outputs:
+      code: ${{ steps.diff.outputs.code }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - id: diff
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          if [ "$EVENT" != pull_request ]; then echo code=true >> "$GITHUB_OUTPUT"; exit 0; fi
+          files=$(git diff --no-renames --name-only "$BASE...$HEAD")  # a rename lists both paths
+          # Docs: Markdown at the top level, a plugin's README or CHANGELOG, and the licence.
+          # A plugin's skills, commands and agents are Markdown too, but they change behaviour.
+          docs='^([^/]+\.md|plugins/[^/]+/(README|CHANGELOG)\.md|LICENSE)$|^$'
+          if printf '%s\n' "$files" | grep -qvE "$docs"; then code=true; else code=false; fi
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+          echo "Changes beyond docs: $code"
+
+  lint:
+    name: Lint and marketplace
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          python-version: "3.13"
+          enable-cache: true
+      - run: uv sync --locked
+      - run: uv run --no-sync ruff format --check .
+      - run: uv run --no-sync ruff check .
+      - run: uv run --no-sync mypy
+      - name: Claude Code validates the marketplace
+        run: npx --yes @anthropic-ai/claude-code@2.1.351 plugin validate .
+      - name: Repo rules beyond validate
+        run: uv run --no-sync python scripts/check_marketplace.py
+
+  test:
+    name: Pytest, Python ${{ matrix.python }} on ${{ matrix.os }}
+    # The job always runs and skips its steps instead: a matrix job skipped whole
+    # reports under its unexpanded name, which the required checks would not match.
+    needs: changes
+    if: ${{ !cancelled() }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, python: "3.9" }
+          - { os: ubuntu-latest, python: "3.13" }
+          - { os: macos-latest, python: "3.13" }
+    steps:
+      - if: needs.changes.outputs.code != 'false'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - if: needs.changes.outputs.code != 'false'
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          python-version: ${{ matrix.python }}
+          enable-cache: true
+      - if: needs.changes.outputs.code != 'false'
+        run: uv run --locked pytest
+      - name: Plugin Python compiles on this version
+        if: needs.changes.outputs.code != 'false'
+        run: uv run --locked python -m compileall -q plugins
+
+  powershell:
+    name: Windows PowerShell 5.1
+    # Not a matrix job, so it can be skipped whole; a skipped job counts as passed.
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: powershell
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Scripts parse under Windows PowerShell 5.1
+        run: |
+          if ($PSVersionTable.PSVersion.Major -ne 5) { throw "Expected Windows PowerShell 5.1, got $($PSVersionTable.PSVersion)" }
+          $failed = $false
+          foreach ($file in Get-ChildItem plugins -Recurse -Include *.ps1, *.psm1 -File) {
+            $errors = $null
+            [System.Management.Automation.Language.Parser]::ParseFile($file.FullName, [ref]$null, [ref]$errors) | Out-Null
+            foreach ($e in $errors) { Write-Output "$($file.FullName):$($e.Extent.StartLineNumber): $($e.Message)"; $failed = $true }
+          }
+          if ($failed) { exit 1 }
+      - name: Pester tests under Windows PowerShell 5.1
+        run: |
+          Install-Module Pester -RequiredVersion 5.7.1 -Force -SkipPublisherCheck -Scope CurrentUser
+          Import-Module Pester -RequiredVersion 5.7.1
+          $config = New-PesterConfiguration
+          $config.Run.Path = 'tests/powershell'
+          $config.Run.Exit = $true
+          $config.Output.Verbosity = 'Detailed'
+          Invoke-Pester -Configuration $config
