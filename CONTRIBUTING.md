@@ -22,6 +22,9 @@ The repository uses OneFlow on `main`:
   (`git config user.email "<id>+<login>@users.noreply.github.com"`; GitHub shows yours
   under Settings, Emails), and so does a merge. CI fails on any other address in a
   commit's author, committer or message, or in a file.
+  The check also runs after each merge to `main`, where GitHub writes the squash
+  commit. If it fails there, the address is already public: tell a maintainer, who
+  decides whether to rewrite `main` (a force-push, so never on your own).
 
 Before opening a pull request, run the same checks as CI (CI also runs the tests
 on Python 3.9 and on macOS):

@@ -69,6 +69,8 @@ def commit(
         "git@github.com",
         "dev@example.com",
         "dev@mail.example.org",
+        "dev@host.test",
+        "dev@nowhere.invalid",
     ],
 )
 def test_allowed(address: str) -> None:
@@ -153,6 +155,7 @@ def test_untracked_and_binary_files_are_skipped(repo: Path) -> None:
         "uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
         "npx @anthropic-ai/claude-code@2.1.351 plugin validate .",
         "@pytest.fixture",
+        "![logo](img/logo@2x.png)",
     ],
 )
 def test_lookalikes_are_not_addresses(repo: Path, text: str) -> None:
@@ -170,3 +173,8 @@ def test_main_reports_and_exits_1(
     assert main(["--commits", f"{base}..HEAD"]) == 1
     assert "a***@gmail.com" in capsys.readouterr().err
     assert main([]) == 0
+
+
+def test_git_failure_names_the_cause(repo: Path) -> None:
+    with pytest.raises(SystemExit, match="git log .* failed: .*unknown"):
+        check_commits(repo, "0123456789abcdef..HEAD")

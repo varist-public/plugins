@@ -36,6 +36,15 @@ ALLOWED_DOMAINS = (
     "example.com",
     "example.org",
     "example.net",
+    # Reserved top-level domains (RFC 2606), never a real mailbox.
+    "test",
+    "example",
+    "invalid",
+    "localhost",
+)
+# A match whose last part is one of these is a file name such as logo@2x.png.
+FILE_EXTENSIONS = frozenset(
+    {"png", "jpg", "jpeg", "gif", "svg", "webp", "ico", "pdf", "md", "txt", "json"}
 )
 
 
@@ -76,13 +85,18 @@ def check_text(text: str, where: str) -> list[Problem]:
         Problem(f"{where}:{number}", match.group())
         for number, line in enumerate(text.splitlines(), start=1)
         for match in EMAIL.finditer(line)
-        if not allowed(match.group())
+        if match.group().rsplit(".", 1)[1].lower() not in FILE_EXTENSIONS
+        and not allowed(match.group())
     ]
 
 
 def git(root: Path, *args: str) -> str:
-    """The output of a git command run in ``root``; raises on failure."""
-    result = subprocess.run(["git", *args], cwd=root, check=True, capture_output=True)
+    """The output of a git command run in ``root``. Raises SystemExit with git's own
+    message on failure, such as a range that is not in the clone."""
+    result = subprocess.run(["git", *args], cwd=root, capture_output=True)
+    if result.returncode != 0:
+        error = result.stderr.decode("utf-8", errors="replace").strip()
+        raise SystemExit(f"git {' '.join(args)} failed: {error}")
     return result.stdout.decode("utf-8", errors="replace")
 
 
