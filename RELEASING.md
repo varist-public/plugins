@@ -44,8 +44,9 @@ Windows build waits for testing on Windows.
 - A release of one build bumps only that build's `version` and `CHANGELOG.md`.
 - A change to one build that the other should also get is tracked in an issue in this
   repository until both have it. Its changelog entry says the other build does not
-  have it yet; when the other build gets it, that build's entry names the version of
-  the first build that had it. Released changelog sections are not edited afterwards.
+  have it as of this release, so it stays true; when the other build gets it, that
+  build's entry names the version of the first build that had it. Released changelog
+  sections are not edited afterwards.
 - Both builds use the same analysis service, so a change there reaches both at once.
 
 ## Before releasing
