@@ -5,7 +5,7 @@
 - ``version`` is set in ``plugin.json``, never on the marketplace entry.
 - Every folder under ``plugins/`` is listed in the marketplace.
 - The plugins of one release group (``RELEASE_GROUPS``) are listed together and
-  carry the same version, because they are one product released together.
+  carry the same version, because they must ship together.
 
 Run it after ``claude plugin validate .``, which reports malformed JSON, from the
 repository root: ``uv run python scripts/check_marketplace.py``. Exits 1 and

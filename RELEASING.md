@@ -26,7 +26,8 @@ as soon as the release PR is merged; the tags only mark the release for maintain
 
 ## Release PR
 
-One PR, titled `chore: release <plugin> <version>`, containing:
+One PR, titled `chore: release <plugin> <version>` (for several plugins, each with its
+version: `chore: release <plugin> <version>, <plugin> <version>`), containing:
 
 - `plugins/<name>/.claude-plugin/plugin.json`: `version`, for each plugin released.
 - `plugins/<name>/CHANGELOG.md`: the version heading (docs only).
@@ -41,9 +42,10 @@ versioned, released and tagged separately, so the macOS build can move ahead whi
 Windows build waits for testing on Windows.
 
 - A release of one build bumps only that build's `version` and `CHANGELOG.md`.
-- A change to the macOS build that the Windows build should also get is tracked in an
-  issue until the Windows build has it. Its `## Unreleased` entry in the macOS
-  changelog says the Windows build does not have it yet.
+- A change to one build that the other should also get is tracked in an issue in this
+  repository until both have it. Its changelog entry says the other build does not
+  have it yet; when the other build gets it, that build's entry names the version of
+  the first build that had it. Released changelog sections are not edited afterwards.
 - Both builds use the same analysis service, so a change there reaches both at once.
 
 ## Before releasing
