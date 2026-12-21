@@ -5,6 +5,16 @@ ships as two plugins, `varist-skill-scan` (macOS) and
 `varist-skill-scan-windows`, versioned and released separately: the Windows build
 may lag behind the macOS one.
 
+## Unreleased
+
+- **Plugin skills get the full analysis.** The uploaded file is named without the colon
+  in `plugin:skill` (and other characters Windows does not allow in file names), which
+  the full analysis refused, so plugin skills came back "unknown" instead of a verdict.
+- **A new session does not send every plugin again.** Claude Code's own marker files in
+  a plugin folder (`.in_use/` and `.orphaned_at`) are left out of the check, so they no
+  longer change a plugin's fingerprint. Only exact markers are left out, at most 32
+  per plugin. Each plugin is analysed once more after the upgrade.
+
 ## 0.3.0 - 2026-12-18
 
 First release in the Varist plugin marketplace, for Windows (Windows PowerShell 5.1).
@@ -14,9 +24,6 @@ It replaces the zip preview 0.2.2; see "Moving from the zip preview" in the READ
   (`/plugin install varist-skill-scan-windows@varist`). Renamed from
   `varist-skill-scan` to `varist-skill-scan-windows`; the setup messages use the new
   name. Licensed under Apache-2.0.
-- **Plugin skills get the full analysis.** The uploaded file is named without the colon
-  in `plugin:skill` (and other characters Windows does not allow in file names), which
-  the full analysis refused, so plugin skills came back "unknown" instead of a verdict.
 - **Errors ask.** An unexpected error, or a hook running out of time, asks before the
   skill runs instead of letting it run.
 - **The whole skill is checked.** Tool folders such as `.git`, `node_modules`, `.venv`
