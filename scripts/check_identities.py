@@ -42,10 +42,8 @@ ALLOWED_DOMAINS = (
     "invalid",
     "localhost",
 )
-# A match whose last part is one of these is a file name such as logo@2x.png.
-FILE_EXTENSIONS = frozenset(
-    {"png", "jpg", "jpeg", "gif", "svg", "webp", "ico", "pdf", "md", "txt", "json"}
-)
+# The part after @ in a retina image name such as logo@2x.png, which is not an address.
+IMAGE_SCALE = re.compile(r"\d+(?:\.\d+)?x\.(?:png|jpe?g|gif|svg|webp)", re.IGNORECASE)
 
 
 def allowed(address: str) -> bool:
@@ -85,7 +83,7 @@ def check_text(text: str, where: str) -> list[Problem]:
         Problem(f"{where}:{number}", match.group())
         for number, line in enumerate(text.splitlines(), start=1)
         for match in EMAIL.finditer(line)
-        if match.group().rsplit(".", 1)[1].lower() not in FILE_EXTENSIONS
+        if not IMAGE_SCALE.fullmatch(match.group().rsplit("@", 1)[1])
         and not allowed(match.group())
     ]
 

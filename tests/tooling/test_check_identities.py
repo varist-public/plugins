@@ -7,7 +7,14 @@ import subprocess
 from pathlib import Path
 
 import pytest
-from check_identities import allowed, check_commits, check_files, main, masked
+from check_identities import (
+    allowed,
+    check_commits,
+    check_files,
+    check_text,
+    main,
+    masked,
+)
 
 NOREPLY = "12345+someone@users.noreply.github.com"
 # Built with AT so that this file holds no personal-looking address itself.
@@ -156,6 +163,7 @@ def test_untracked_and_binary_files_are_skipped(repo: Path) -> None:
         "npx @anthropic-ai/claude-code@2.1.351 plugin validate .",
         "@pytest.fixture",
         "![logo](img/logo@2x.png)",
+        "icon@1.5x.SVG",
     ],
 )
 def test_lookalikes_are_not_addresses(repo: Path, text: str) -> None:
@@ -178,3 +186,11 @@ def test_main_reports_and_exits_1(
 def test_git_failure_names_the_cause(repo: Path) -> None:
     with pytest.raises(SystemExit, match="git log .* failed: .*unknown"):
         check_commits(repo, "0123456789abcdef..HEAD")
+
+
+@pytest.mark.parametrize(
+    "address", [f"someone{AT}company.md", f"someone{AT}2x.png.com", f"a{AT}2x.pngs"]
+)
+def test_only_image_names_are_skipped(address: str) -> None:
+    # Only a scale suffix like @2x.png is a file name; a real domain is still checked.
+    assert len(check_text(f"Mail {address} today", "f")) == 1
