@@ -23,9 +23,9 @@ MARKETPLACE = Path(".claude-plugin") / "marketplace.json"
 MANIFEST = Path(".claude-plugin") / "plugin.json"
 
 # Plugins that are one product: listed together, same version, tagged together.
-RELEASE_GROUPS: list[tuple[str, ...]] = [
-    ("varist-skill-scan", "varist-skill-scan-windows"),
-]
+# None today: the macOS and Windows builds of Varist Skill Scan are released
+# separately, so the Windows build can wait for Windows testing (see RELEASING.md).
+RELEASE_GROUPS: list[tuple[str, ...]] = []
 
 
 def check(
