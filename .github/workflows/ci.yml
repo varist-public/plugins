@@ -73,6 +73,7 @@ jobs:
         run: |
           if [ "$EVENT" = pull_request ]; then range="$BASE..$HEAD"
           elif [ -z "$BEFORE" ] || [ "$BEFORE" = 0000000000000000000000000000000000000000 ]; then range="$AFTER^!"
+          elif ! git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then range="$AFTER"  # main was rewritten: check all of it
           else range="$BEFORE..$AFTER"; fi
           uv run --no-sync python scripts/check_identities.py --commits "$range"
 
