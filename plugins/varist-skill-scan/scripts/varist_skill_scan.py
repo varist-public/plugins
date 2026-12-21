@@ -1249,8 +1249,9 @@ ALERT_TTL = 86400
 
 def take_alerts():
     """The background results to tell in this session: its own, those that name no
-    session, and any that need action (a skill blocked or to ask about matters in every
-    session). Another session's other results stay for it, for up to ALERT_TTL."""
+    session, and any that need action (a skill blocked or to ask about is told at once,
+    in whichever session runs a hook first). Another session's other results stay for
+    it, for up to ALERT_TTL."""
     a = _load(ALERTS)
     if not a:
         return []

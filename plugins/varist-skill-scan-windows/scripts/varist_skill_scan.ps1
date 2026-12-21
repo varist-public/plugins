@@ -802,8 +802,9 @@ function Progress {
 }
 function Take-Alerts {
     # The background results to tell in this session: its own, those that name no session,
-    # and any that need action (a skill blocked or to ask about matters in every session).
-    # Another session's other results stay for it, for up to $ALERT_TTL seconds.
+    # and any that need action (a skill blocked or to ask about is told at once, in
+    # whichever session runs a hook first). Another session's other results stay for it,
+    # for up to $ALERT_TTL seconds.
     $a = Load-Json $ALERTS
     if (-not $a.Count) { return , @() }
     $mine = [Collections.Generic.List[object]]::new(); $keep = @{}; $now = Now
