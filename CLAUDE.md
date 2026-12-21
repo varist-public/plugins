@@ -16,8 +16,9 @@ systems, and never commit malware samples or their content.
   `README.md`, `CHANGELOG.md`.
 - Varist Skill Scan ships as two plugins, `varist-skill-scan` (macOS; Linux untested;
   Python, stdlib only, Python 3.9+) and `varist-skill-scan-windows` (Windows
-  PowerShell 5.1, nothing to install). They are one product: same version, same
-  behaviour, released together.
+  PowerShell 5.1, nothing to install). They are one product, but versioned and
+  released separately: the Windows build may lag the macOS one until it is tested
+  on Windows. See "Varist Skill Scan builds" in `RELEASING.md`.
 
 ## Rules
 

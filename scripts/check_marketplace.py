@@ -5,7 +5,7 @@
 - ``version`` is set in ``plugin.json``, never on the marketplace entry.
 - Every folder under ``plugins/`` is listed in the marketplace.
 - The plugins of one release group (``RELEASE_GROUPS``) are listed together and
-  carry the same version, because they are one product released together.
+  carry the same version, because they must ship together.
 
 Run it after ``claude plugin validate .``, which reports malformed JSON, from the
 repository root: ``uv run python scripts/check_marketplace.py``. Exits 1 and
@@ -22,10 +22,10 @@ from pathlib import Path
 MARKETPLACE = Path(".claude-plugin") / "marketplace.json"
 MANIFEST = Path(".claude-plugin") / "plugin.json"
 
-# Plugins that are one product: listed together, same version, tagged together.
-RELEASE_GROUPS: list[tuple[str, ...]] = [
-    ("varist-skill-scan", "varist-skill-scan-windows"),
-]
+# Plugins that must ship together: listed together, same version, tagged together.
+# None today: the macOS and Windows builds of Varist Skill Scan are released
+# separately, so the Windows build can wait for Windows testing (see RELEASING.md).
+RELEASE_GROUPS: list[tuple[str, ...]] = []
 
 
 def check(

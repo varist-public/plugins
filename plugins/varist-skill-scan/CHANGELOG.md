@@ -1,8 +1,9 @@
 # Changelog
 
 All notable changes to `varist-skill-scan` are recorded here. Varist Skill Scan
-ships as two plugins, `varist-skill-scan` and `varist-skill-scan-windows`,
-released together at the same version.
+ships as two plugins, `varist-skill-scan` (macOS) and
+`varist-skill-scan-windows`, versioned and released separately: the Windows build
+may lag behind the macOS one.
 
 ## 0.3.0 - 2026-12-18
 

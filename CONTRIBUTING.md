@@ -56,9 +56,11 @@ Each release is then marked with one tag per plugin, in the form
    claude plugin tag plugins/<name> --push
    ```
 
-Plugins that make up one product (such as the macOS and Windows builds of
-Varist Skill Scan) form a release group: they carry the same version and are
-tagged together on the same commit, one `claude plugin tag` per plugin.
+Plugins that must ship together can form a release group: they carry the same
+version and are tagged together on the same commit, one `claude plugin tag` per
+plugin. There is none today. The macOS and Windows builds of Varist Skill Scan are
+released separately, and the Windows build may lag behind; see "Varist Skill Scan
+builds" in [RELEASING.md](RELEASING.md).
 
 ## Licence
 
