@@ -33,7 +33,8 @@ version: `chore: release <plugin> <version>, <plugin> <version>`), containing:
 - `plugins/<name>/CHANGELOG.md`: the version heading (docs only).
 
 Local gate before pushing: the commands listed under "Changes" in `CONTRIBUTING.md`
-(ruff, mypy, pytest, `claude plugin validate .`, `scripts/check_marketplace.py`).
+(ruff, mypy, pytest, `claude plugin validate .`, `scripts/check_marketplace.py`,
+`scripts/check_identities.py`).
 
 ## Varist Skill Scan builds
 
