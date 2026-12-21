@@ -18,6 +18,13 @@ The repository uses OneFlow on `main`:
   by a code owner (see `.github/CODEOWNERS`). Pull requests are squash-merged, and
   the branch is deleted after the merge.
 - Commit messages follow [Conventional Commits](https://www.conventionalcommits.org/).
+- This repository is public, so commits use your GitHub no-reply address
+  (`git config user.email "<id>+<login>@users.noreply.github.com"`; GitHub shows yours
+  under Settings, Emails), and so does a merge. CI fails on any other address in a
+  commit's author, committer or message, or in a file.
+  The check also runs after each merge to `main`, where GitHub writes the squash
+  commit. If it fails there, the address is already public: tell a maintainer, who
+  decides whether to rewrite `main` (a force-push, so never on your own).
 
 Before opening a pull request, run the same checks as CI (CI also runs the tests
 on Python 3.9 and on macOS):
@@ -30,6 +37,7 @@ uv run mypy
 uv run pytest
 claude plugin validate .
 uv run python scripts/check_marketplace.py
+uv run python scripts/check_identities.py --commits origin/main..HEAD
 ```
 
 Tests for the Windows build are Pester 5 tests in `tests/powershell/`. CI runs them under
