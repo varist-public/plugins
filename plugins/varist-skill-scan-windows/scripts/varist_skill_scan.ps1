@@ -176,12 +176,13 @@ function ConvertTo-Hash($o) {
     }
     return $o
 }
-function Retry-File([scriptblock]$do) {
-    # Windows refuses to open or replace a file another process has open: try for two seconds.
+function Retry-File([scriptblock]$do, [int]$tries = 40) {
+    # Windows refuses to open or replace a file another process has open: try for two
+    # seconds, or $tries times 50 ms.
     for ($try = 1; ; $try++) {
         try { return & $do }
         catch [IO.IOException], [UnauthorizedAccessException] {
-            if ($try -ge 40) { throw }
+            if ($try -ge $tries) { throw }
             Start-Sleep -Milliseconds 50
         }
     }
@@ -191,11 +192,13 @@ function Lock-State {
     # do not drop each other's entries. Dispose the result to let go; Windows does it for a
     # process that stops.
     Ensure-Dir
-    return Retry-File { [IO.File]::Open((Join-Path $DIR 'state.lock'), [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None) }
+    return Retry-File { [IO.File]::Open((Join-Path $DIR 'state.lock'), [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None) } 100  # a holder may itself retry a read and a save
 }
-function Load-Json($f) {
+function Read-State($f) {
+    # What a state file holds, or nothing if it is missing or damaged. Throws if it cannot be
+    # read, so a caller about to save it does not replace every entry with its own.
+    $raw = Retry-File { if (Test-Path -LiteralPath $f) { [IO.File]::ReadAllText($f) } }
     try {
-        $raw = Retry-File { if (Test-Path -LiteralPath $f) { [IO.File]::ReadAllText($f) } }
         if ("$raw".Trim()) {
             $h = ConvertTo-Hash ($raw | ConvertFrom-Json)
             if ($h -is [hashtable]) { return $h }
@@ -203,6 +206,7 @@ function Load-Json($f) {
     } catch {}
     return @{}
 }
+function Load-Json($f) { try { return Read-State $f } catch { return @{} } }
 function Save-Json($f, $h) {
     # Write whole or not at all: a hook cut short at its deadline stops mid-write.
     Ensure-Dir
@@ -226,7 +230,7 @@ function Read-Event {
     if ($ev -isnot [hashtable]) { throw 'The hook event is not a JSON object.' }
     return $ev
 }
-function Append-Line($f, $line) { Ensure-Dir; [IO.File]::AppendAllText($f, $line + "`r`n", [Text.UTF8Encoding]::new($false)) }
+function Append-Line($f, $line) { Ensure-Dir; Retry-File { [IO.File]::AppendAllText($f, $line + "`r`n", [Text.UTF8Encoding]::new($false)) } }
 function Worker-Log($line) { try { Append-Line $WORKER_LOG $line } catch {} }
 
 # ---------- packing ----------
@@ -365,19 +369,25 @@ function Submit([byte[]]$data, $name) {
     return (Api 'POST' "$BASE/api/v1/files" $mp).id  # known-threat check runs on upload
 }
 
-function Set-Pending($sha, $kw) {
-    $held = Lock-State
+function Edit-State($f, [scriptblock]$change) {
+    # Read a state file, let $change alter its entries, and save it. A failure is only
+    # logged: a check that has its verdict must still answer with it.
     try {
-        $p = Load-Json $PENDING
-        if ($kw) {
-            if (-not ($p[$sha] -is [hashtable])) { $p[$sha] = @{} }
-            foreach ($k in @($kw.Keys)) { $p[$sha][$k] = $kw[$k] }
-        } else {
-            if (-not $p.ContainsKey($sha)) { return }
-            $p.Remove($sha)
-        }
-        Save-Json $PENDING $p
-    } finally { $held.Dispose() }
+        $held = Lock-State
+        try {
+            $all = Read-State $f
+            & $change $all | Out-Null
+            Save-Json $f $all
+        } finally { $held.Dispose() }
+    } catch { Worker-Log "could not save $(Split-Path $f -Leaf): $($_.Exception.Message)" }
+}
+function Set-Pending($sha, $kw) {
+    Edit-State $PENDING {
+        param($p)
+        if (-not $kw) { $p.Remove($sha); return }
+        if (-not ($p[$sha] -is [hashtable])) { $p[$sha] = @{} }
+        foreach ($k in @($kw.Keys)) { $p[$sha][$k] = $kw[$k] }
+    }
 }
 
 function Scan([string]$path, [bool]$quiet = $false, [int]$wait = 900, $hdeWait = $null) {
@@ -448,12 +458,7 @@ function Scan([string]$path, [bool]$quiet = $false, [int]$wait = 900, $hdeWait =
                 family = $v.family; reason = $reason; analysis_id = $aid; seconds = [int]((Now) - $t0); status = $g.status }
         }
         if ($r.status -eq 'succeeded') {
-            $held = Lock-State
-            try {
-                $verdicts = Load-Json $CACHE  # re-read: other scans may have finished
-                $verdicts[$sha] = $r
-                Save-Json $CACHE $verdicts
-            } finally { $held.Dispose() }
+            Edit-State $CACHE { param($saved) $saved[$sha] = $r }
         }
         Set-Pending $sha $null
     }
@@ -461,7 +466,7 @@ function Scan([string]$path, [bool]$quiet = $false, [int]$wait = 900, $hdeWait =
     $r.action = Policy $r.verdict
     $line = [ordered]@{ t = (Get-Date -Format 'yyyy-MM-dd HH:mm:ss'); skill = $r.skill; sha256 = $r.sha256
         verdict = $r.verdict; confidence = $r.confidence; action = $r.action; cached = $r.cached }
-    Append-Line $LOG (To-Json $line)
+    try { Append-Line $LOG (To-Json $line) } catch { Worker-Log "could not write audit.log: $($_.Exception.Message)" }
     return $r
 }
 

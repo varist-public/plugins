@@ -19,8 +19,8 @@ may lag behind the macOS one.
   still running had the same fault. Each skill is analysed once more after the upgrade.
   You can delete any file named `System.Collections.Hashtable` left in
   `%LOCALAPPDATA%\varist-skill-scan\` or in a project folder.
-- **Checks running at the same time no longer fail** or lose each other's results when
-  they save.
+- **Checks running at the same time no longer fail** or lose each other's verdicts when
+  they save. A verdict that cannot be saved still applies to the skill being checked.
 - **Claude is told a skill's result once**, not again at every later use of that skill.
 
 ## 0.3.0 - 2026-12-18

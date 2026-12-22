@@ -102,6 +102,22 @@ Describe 'Scans that finish at the same moment' {
     }
 }
 
+Describe 'A verdict that cannot be saved' {
+    It 'still blocks the skill' {
+        $state = New-Folder 'state'
+        # Another process holding the lock: this handle refuses every other one.
+        $malicious = "`$global:busy = [IO.File]::Open('$state\state.lock', 'OpenOrCreate', 'ReadWrite', 'None'); " +
+            "return @{ status = 'succeeded'; result = @{ report = @{ verdict = @{ classification = 'malicious'; confidence = 'high' } } } }"
+
+        $r = Invoke-Scan (New-Skill 'pdf') $state $malicious
+
+        $r.Code | Should -Be 2 -Because $r.Err
+        $r.Out | Should -Match 'BLOCK\s+pdf: malicious'
+        "$state\verdicts.json" | Should -Not -Exist
+        Get-Content -LiteralPath "$state\worker.log" -Raw | Should -Match 'could not save verdicts.json'
+    }
+}
+
 Describe 'A note for Claude' {
     It 'is told once' {
         $state = New-Folder 'state'
@@ -129,6 +145,7 @@ Describe 'The paths of the state files' {
             $set = @($set) + @($f.FindAll({ $args[0] -is [Management.Automation.Language.ForEachStatementAst] }, $true) | ForEach-Object { $_.Variable })
             $set += @($f.FindAll({ $args[0] -is [Management.Automation.Language.ParameterAst] }, $true) | ForEach-Object { $_.Name })
             foreach ($v in $set) {
+                while ($v -is [Management.Automation.Language.AttributedExpressionAst]) { $v = $v.Child }  # a typed variable
                 if ($v -is [Management.Automation.Language.VariableExpressionAst] -and $paths -contains $v.VariablePath.UserPath) { "$($f.Name): $v" }
             }
         }
