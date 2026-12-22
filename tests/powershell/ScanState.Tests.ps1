@@ -103,6 +103,27 @@ Describe 'Scans that finish at the same moment' {
 }
 
 Describe 'A verdict that cannot be saved' {
+    It 'is fetched again by the next check, without an upload' {
+        $state = New-Folder 'state'
+        $skill = New-Skill 'pdf'
+        [IO.File]::WriteAllText("$state\verdicts.json", '{"other":{"verdict":"clean"}}')
+        $verdict = "return @{ status = 'succeeded'; result = @{ report = @{ verdict = @{ classification = 'malicious'; confidence = 'high' } } } }"
+        # Only verdicts.json is in use, so the record of the running check can be saved.
+        $busy = "`$global:busy = [IO.File]::Open('$state\verdicts.json', 'Open', 'Read', 'None'); "
+
+        $first = Invoke-Scan $skill $state ($busy + $verdict)
+        $running = @(Get-Entries "$state\pending.json")
+        $second = Invoke-Scan $skill $state $verdict
+
+        $first.Code | Should -Be 2 -Because $first.Err
+        $running.Count | Should -Be 1
+        $running[0].Value.aid | Should -Be 'a1'
+        $second.Code | Should -Be 2 -Because $second.Err
+        [IO.File]::ReadAllText("$state\uploads.txt") | Should -Be 'x'
+        @(Get-Entries "$state\verdicts.json").Count | Should -Be 2
+        @(Get-Entries "$state\pending.json").Count | Should -Be 0
+    }
+
     It 'still blocks the skill' {
         $state = New-Folder 'state'
         # Another process holding the lock: this handle refuses every other one.

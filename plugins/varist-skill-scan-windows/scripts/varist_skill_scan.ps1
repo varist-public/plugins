@@ -370,8 +370,8 @@ function Submit([byte[]]$data, $name) {
 }
 
 function Edit-State($f, [scriptblock]$change) {
-    # Read a state file, let $change alter its entries, and save it. A failure is only
-    # logged: a check that has its verdict must still answer with it.
+    # Read a state file, let $change alter its entries, and save it. Returns whether that
+    # worked. A failure is only logged: a check that has its verdict must still answer with it.
     try {
         $held = Lock-State
         try {
@@ -379,10 +379,14 @@ function Edit-State($f, [scriptblock]$change) {
             & $change $all | Out-Null
             Save-Json $f $all
         } finally { $held.Dispose() }
-    } catch { Worker-Log "could not save $(Split-Path $f -Leaf): $($_.Exception.Message)" }
+        return $true
+    } catch {
+        Worker-Log "could not save $(Split-Path $f -Leaf): $($_.Exception.Message)"
+        return $false
+    }
 }
 function Set-Pending($sha, $kw) {
-    Edit-State $PENDING {
+    $null = Edit-State $PENDING {
         param($p)
         if (-not $kw) { $p.Remove($sha); return }
         if (-not ($p[$sha] -is [hashtable])) { $p[$sha] = @{} }
@@ -457,10 +461,10 @@ function Scan([string]$path, [bool]$quiet = $false, [int]$wait = 900, $hdeWait =
             $r = @{ skill = $shown; sha256 = $sha; engine = 'AITR'; verdict = $cls; confidence = $v.confidence
                 family = $v.family; reason = $reason; analysis_id = $aid; seconds = [int]((Now) - $t0); status = $g.status }
         }
-        if ($r.status -eq 'succeeded') {
-            Edit-State $CACHE { param($saved) $saved[$sha] = $r }
-        }
-        Set-Pending $sha $null
+        $kept = $true
+        if ($r.status -eq 'succeeded') { $kept = Edit-State $CACHE { param($saved) $saved[$sha] = $r } }
+        # A verdict that was not saved stays pending, so the next check fetches it again.
+        if ($kept) { Set-Pending $sha $null }
     }
     $r = Tidy $r
     $r.action = Policy $r.verdict
