@@ -57,6 +57,8 @@ function First-Value($values) {
 $BASE = First-Value @($env:VARIST_BASE_URL, 'https://console.varist.io')
 $DIR = if ($env:VARIST_SKILL_SCAN_DIR) { $env:VARIST_SKILL_SCAN_DIR }  # override for tests
 elseif ($env:LOCALAPPDATA) { Join-Path $env:LOCALAPPDATA 'varist-skill-scan' } else { Join-Path $HOME '.cache\varist-skill-scan' }
+# Variable names ignore case, and a function sees its caller's variables. So no function may
+# have a variable named like one of these paths, such as $cache: it would replace the path.
 $CACHE = Join-Path $DIR 'verdicts.json'
 $LOG = Join-Path $DIR 'audit.log'
 $PENDING = Join-Path $DIR 'pending.json'
@@ -174,14 +176,29 @@ function ConvertTo-Hash($o) {
     }
     return $o
 }
+function Retry-File([scriptblock]$do) {
+    # Windows refuses to open or replace a file another process has open: try for two seconds.
+    for ($try = 1; ; $try++) {
+        try { return & $do }
+        catch [IO.IOException], [UnauthorizedAccessException] {
+            if ($try -ge 40) { throw }
+            Start-Sleep -Milliseconds 50
+        }
+    }
+}
+function Lock-State {
+    # Held while a state file is read, changed and saved, so scans running at the same time
+    # do not drop each other's entries. Dispose the result to let go; Windows does it for a
+    # process that stops.
+    Ensure-Dir
+    return Retry-File { [IO.File]::Open((Join-Path $DIR 'state.lock'), [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None) }
+}
 function Load-Json($f) {
     try {
-        if (Test-Path -LiteralPath $f) {
-            $raw = [IO.File]::ReadAllText($f)
-            if ($raw.Trim()) {
-                $h = ConvertTo-Hash ($raw | ConvertFrom-Json)
-                if ($h -is [hashtable]) { return $h }
-            }
+        $raw = Retry-File { if (Test-Path -LiteralPath $f) { [IO.File]::ReadAllText($f) } }
+        if ("$raw".Trim()) {
+            $h = ConvertTo-Hash ($raw | ConvertFrom-Json)
+            if ($h -is [hashtable]) { return $h }
         }
     } catch {}
     return @{}
@@ -192,8 +209,10 @@ function Save-Json($f, $h) {
     $tmp = "$f.$([guid]::NewGuid().ToString('N')).tmp"
     try {
         [IO.File]::WriteAllText($tmp, (ConvertTo-Json $h -Depth 8), [Text.UTF8Encoding]::new($false))
-        # [NullString]::Value: a $null backup path would arrive as '' and be refused.
-        if ([IO.File]::Exists($f)) { [IO.File]::Replace($tmp, $f, [NullString]::Value) } else { [IO.File]::Move($tmp, $f) }
+        Retry-File {
+            # [NullString]::Value: a $null backup path would arrive as '' and be refused.
+            if ([IO.File]::Exists($f)) { [IO.File]::Replace($tmp, $f, [NullString]::Value) } else { [IO.File]::Move($tmp, $f) }
+        }
     } finally {
         if ([IO.File]::Exists($tmp)) { [IO.File]::Delete($tmp) }
     }
@@ -347,15 +366,18 @@ function Submit([byte[]]$data, $name) {
 }
 
 function Set-Pending($sha, $kw) {
-    $p = Load-Json $PENDING
-    if ($kw) {
-        if (-not ($p[$sha] -is [hashtable])) { $p[$sha] = @{} }
-        foreach ($k in @($kw.Keys)) { $p[$sha][$k] = $kw[$k] }
-    } else {
-        if (-not $p.ContainsKey($sha)) { return }
-        $p.Remove($sha)
-    }
-    Save-Json $PENDING $p
+    $held = Lock-State
+    try {
+        $p = Load-Json $PENDING
+        if ($kw) {
+            if (-not ($p[$sha] -is [hashtable])) { $p[$sha] = @{} }
+            foreach ($k in @($kw.Keys)) { $p[$sha][$k] = $kw[$k] }
+        } else {
+            if (-not $p.ContainsKey($sha)) { return }
+            $p.Remove($sha)
+        }
+        Save-Json $PENDING $p
+    } finally { $held.Dispose() }
 }
 
 function Scan([string]$path, [bool]$quiet = $false, [int]$wait = 900, $hdeWait = $null) {
@@ -367,28 +389,28 @@ function Scan([string]$path, [bool]$quiet = $false, [int]$wait = 900, $hdeWait =
     $data = Pack $path
     $sha = Sha256Hex $data
     Ensure-Dir
-    $cache = Load-Json $CACHE
+    $verdicts = Load-Json $CACHE
     $r = $null
-    if ($cache[$sha] -is [hashtable]) {
-        $r = $cache[$sha].Clone(); $r.cached = $true; $r.skill = $shown
+    if ($verdicts[$sha] -is [hashtable]) {
+        $r = $verdicts[$sha].Clone(); $r.cached = $true; $r.skill = $shown
     } else {
-        $pending = @{ skill = $shown; sha256 = $sha; verdict = 'pending'; action = 'pending' }
+        $unfinished = @{ skill = $shown; sha256 = $sha; verdict = 'pending'; action = 'pending' }
         $pend = (Load-Json $PENDING)[$sha]
         if (-not ($pend -is [hashtable]) -or ((Now) - [double]$pend.t) -gt 3600) {
-            if ($wait -le 0 -and $hdeWait -le 0) { return $pending }  # the background worker uploads it
+            if ($wait -le 0 -and $hdeWait -le 0) { return $unfinished }  # the background worker uploads it
             if (-not $quiet) { [Console]::Error.WriteLine("varist > scanning skill '$name' ($([Math]::Max(1, [int]($data.Length / 1024))) KB)") }
             $pend = @{ aid = (Submit $data $name); t = (Now); stage = 'hde'; skill = $shown }
             Set-Pending $sha $pend
         }
         $aid = $pend.aid; $t0 = [double]$pend.t; $start = Now
-        $pending.analysis_id = $aid; $pending.worker = $pend.worker
+        $unfinished.analysis_id = $aid; $unfinished.worker = $pend.worker
         if ($pend.stage -eq 'hde') {
             while ($true) {
                 Check-Deadline
                 try { $a = Api 'GET' "$BASE/api/v1/files/$aid" } catch { $a = @{} }
                 if (@($null, 'queued', 'running') -notcontains $a.status) { break }
                 $left = $hdeWait - ((Now) - $start)
-                if ($left -le 0) { $pending.stage = 'hde'; return $pending }
+                if ($left -le 0) { $unfinished.stage = 'hde'; return $unfinished }
                 Start-Sleep -Milliseconds ([int](1000 * [Math]::Min(2, $left)))
             }
             $flag = ("$($a.rating_flag)").ToUpper()
@@ -409,7 +431,7 @@ function Scan([string]$path, [bool]$quiet = $false, [int]$wait = 900, $hdeWait =
                 try { $g = Api 'GET' "$BASE/api/v1/files/$aid/aitr" } catch { $g = @{} }
                 if (@('succeeded', 'failed', 'error') -contains $g.status) { break }
                 $left = $wait - ((Now) - $start)
-                if ($left -le 0) { return $pending }
+                if ($left -le 0) { return $unfinished }
                 Start-Sleep -Milliseconds ([int](1000 * [Math]::Min(10, $left)))
             }
             $rep = $null
@@ -426,9 +448,12 @@ function Scan([string]$path, [bool]$quiet = $false, [int]$wait = 900, $hdeWait =
                 family = $v.family; reason = $reason; analysis_id = $aid; seconds = [int]((Now) - $t0); status = $g.status }
         }
         if ($r.status -eq 'succeeded') {
-            $cache = Load-Json $CACHE  # re-read: other scans may have finished
-            $cache[$sha] = $r
-            Save-Json $CACHE $cache
+            $held = Lock-State
+            try {
+                $verdicts = Load-Json $CACHE  # re-read: other scans may have finished
+                $verdicts[$sha] = $r
+                Save-Json $CACHE $verdicts
+            } finally { $held.Dispose() }
         }
         Set-Pending $sha $null
     }
@@ -614,12 +639,12 @@ function Installed {
 }
 function Fingerprint($d) { return Sha256Hex (Pack $d) }  # throws as Pack does
 function Unscanned {
-    $cache = Load-Json $CACHE; $todo = @()
+    $verdicts = Load-Json $CACHE; $todo = @()
     foreach ($d in (Installed)) {
         Check-Deadline
         if (Under-Root $d) { continue }
         try { $sha = Fingerprint $d } catch { continue }  # too big too: session start names those
-        if (-not $cache.ContainsKey($sha)) { $todo += $d }
+        if (-not $verdicts.ContainsKey($sha)) { $todo += $d }
     }
     return , $todo
 }
@@ -813,11 +838,11 @@ function Post-Hook {
     $l = Alert-Lines (Take-Alerts)
     $warn = @($l.warn); $shown = @($l.shown)
     $n = Safe-Name $ev.tool_input.skill
-    $told = Load-Json $TOLD
-    if ($n -and $told.ContainsKey($n)) {
-        $warn = @($told[$n]) + $warn
-        $told.Remove($n)
-        if ($told.Count) { Save-Json $TOLD $told } else { Remove-Item -LiteralPath $TOLD -Force -ErrorAction SilentlyContinue }
+    $notes = Load-Json $TOLD
+    if ($n -and $notes.ContainsKey($n)) {
+        $warn = @($notes[$n]) + $warn
+        $notes.Remove($n)
+        if ($notes.Count) { Save-Json $TOLD $notes } else { Remove-Item -LiteralPath $TOLD -Force -ErrorAction SilentlyContinue }
     }
     $out = @{}
     if ($shown.Count) { $out.systemMessage = ($shown -join (' ' + [char]0x00B7 + ' ')) }
@@ -875,7 +900,7 @@ function Session-Start {
     try { $null = Read-Event } catch {}  # the event is not used
     Ensure-Dir
     $nokey = -not (Has-Key)
-    $cache = Load-Json $CACHE
+    $verdicts = Load-Json $CACHE
     $first = -not (Test-Path -LiteralPath $BASELINE)
     $base = if ($first -or $SCAN_ALL) { @{} } else { Load-Json $BASELINE }
     $todo = @(); $bad = @(); $big = @()
@@ -885,8 +910,8 @@ function Session-Start {
         try { $sha = Fingerprint $d }
         catch [IO.InvalidDataException] { $big += "$(Safe-Name (Label $d)) ($(Flat $_.Exception.Message 120))"; continue }
         catch { continue }
-        if ($cache[$sha] -is [hashtable]) {
-            if ((Policy $cache[$sha].verdict) -eq 'block') { $bad += (Safe-Name (Label $d)) }
+        if ($verdicts[$sha] -is [hashtable]) {
+            if ((Policy $verdicts[$sha].verdict) -eq 'block') { $bad += (Safe-Name (Label $d)) }
         } elseif ($first -and -not $SCAN_ALL) {
             $base[$sha] = $d  # already installed at setup: checked on first use or on request
         } elseif (-not $base.ContainsKey($sha)) {
