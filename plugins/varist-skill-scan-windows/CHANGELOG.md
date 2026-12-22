@@ -20,9 +20,9 @@ may lag behind the macOS one.
   You can delete any file named `System.Collections.Hashtable` left in
   `%LOCALAPPDATA%\varist-skill-scan\` or in a project folder.
 - **Checks running at the same time no longer fail** or lose each other's verdicts when
-  they save. A verdict that cannot be saved still applies to the skill being checked.
-  The macOS build does not have this as of this release
+  they save. The macOS build does not lock its verdicts as of this release
   ([#9](https://github.com/varist-public/plugins/issues/9)).
+- **A verdict that cannot be saved** still applies to the skill being checked.
 - **Claude is told a skill's result once**, not again at every later use of that skill.
 
 ## 0.3.0 - 2026-12-18
