@@ -100,6 +100,24 @@ CACHE = os.path.join(DIR, "verdicts.json")
 LOG = os.path.join(DIR, "audit.log")
 PENDING = os.path.join(DIR, "pending.json")
 ALERTS = os.path.join(DIR, "alerts.json")
+# The Claude Code session a hook runs for, from its event. Workers a hook starts inherit it,
+# so a background result is told in the session that started the check, not in another one.
+SESSION = os.environ.get("VARIST_SKILL_SCAN_SESSION", "")
+
+
+def set_session(ev):
+    """Take the session from a hook's event and pass it on to any worker started next."""
+    global SESSION
+    s = ev.get("session_id") if isinstance(ev, dict) else None
+    if isinstance(s, str) and re.fullmatch(r"[A-Za-z0-9_-]{1,128}", s):
+        SESSION = os.environ["VARIST_SKILL_SCAN_SESSION"] = s
+
+
+def _for_session():
+    """What a queued background result carries, so only its own session tells it."""
+    return {"session": SESSION, "t": time.time()} if SESSION else {}
+
+
 # Seconds a skill may wait for a new verdict before it runs anyway (the scan carries on in the
 # background). 0 = never wait. A hook never waits past its own deadline (DEADLINE below).
 # Strict mode (the plugin's "Strict mode" setting): the first use of a skill Varist has not seen
@@ -742,6 +760,7 @@ def tell(skill, text):
 
 def hook():
     ev = json.load(sys.stdin)
+    set_session(ev)
     if ev.get("tool_name") != "Skill":
         sys.exit(0)
     n = (ev.get("tool_input") or {}).get("skill", "")
@@ -896,7 +915,7 @@ SCAN_MY_SKILLS = re.compile(
 def session_start():
     """SessionStart hook: never blocks startup. New or changed skills/plugins are scanned by a background worker."""
     try:
-        json.load(sys.stdin)
+        set_session(json.load(sys.stdin))
     except Exception:
         pass
     os.makedirs(os.path.dirname(CACHE), exist_ok=True)
@@ -1072,6 +1091,7 @@ def scan_new(paths, announce=True):
             + (f", {n['ask']} need a look" if n["ask"] else "")
             + (
                 f", {len(rs) - sum(n.values())} could not be checked"
+                " (say 'scan my skills' to try again)"
                 if len(rs) > sum(n.values())
                 else ""
             )
@@ -1097,7 +1117,10 @@ def scan_new(paths, announce=True):
             )
         if announce:
             a = _load(ALERTS)
-            a["summary"] = {"summary": text}
+            a[f"summary:{SESSION}" if SESSION else "summary"] = {
+                "summary": text,
+                **_for_session(),
+            }
             _save(ALERTS, a)
         return text
     finally:
@@ -1190,7 +1213,8 @@ def alert(r, quiet=False):
         return
     a = _load(ALERTS)
     a[r["sha256"]] = {
-        k: r.get(k) for k in ("skill", "engine", "verdict", "confidence", "action")
+        **{k: r.get(k) for k in ("skill", "engine", "verdict", "confidence", "action")},
+        **_for_session(),
     }
     _save(ALERTS, a)
     if not quiet:
@@ -1219,11 +1243,35 @@ def progress():
     )
 
 
+# How long a background result waits for the session that started its check.
+ALERT_TTL = 86400
+
+
 def take_alerts():
+    """The background results to tell in this session: its own, those that name no
+    session, and any that need action (a skill blocked or to ask about is told at once,
+    in whichever session runs a hook first). Another session's other results stay for
+    it, for up to ALERT_TTL."""
     a = _load(ALERTS)
-    if a:
+    if not a:
+        return []
+    mine, keep, now = [], {}, time.time()
+    for k, v in a.items():
+        s = v.get("session") if isinstance(v, dict) else None
+        if not SESSION or not s or s == SESSION or v.get("action") in ("block", "ask"):
+            mine.append(v)
+            continue
+        try:
+            fresh = now - float(v.get("t") or 0) < ALERT_TTL
+        except (TypeError, ValueError):
+            fresh = False
+        if fresh:
+            keep[k] = v
+    if keep:
+        _save(ALERTS, keep)
+    else:
         os.remove(ALERTS)
-    return list(a.values())
+    return mine
 
 
 def alert_lines(done):
@@ -1243,24 +1291,22 @@ def alert_lines(done):
         for a in done
         if "summary" not in a
     ]
-    warn = (
-        [s + ". Tell the user this result in one line." for s in summary]
-        + [
-            f"Varist Skill Scan finished checking skill '{a['skill']}' in the background: {a['verdict']}"
-            + (
-                ". It is now blocked; stop using or following it at once, and tell the user."
-                if a["action"] == "block"
-                else ". Tell the user and ask before using it again."
-            )
-            for a in done
-            if a["action"] != "allow"
-        ]
-        + [
-            f"Varist Skill Scan finished checking skill '{a['skill']}' in the background: {a['verdict']} ({a.get('confidence') or '-'}). It is safe to keep using; mention it to the user only if they ask."
-            for a in done
-            if a["action"] == "allow"
-        ]
-    )
+    # The summary of a bulk check is a status line for the user: Claude is not asked to
+    # repeat it. A result that needs action is still passed to Claude, below.
+    warn = [
+        f"Varist Skill Scan finished checking skill '{a['skill']}' in the background: {a['verdict']}"
+        + (
+            ". It is now blocked; stop using or following it at once, and tell the user."
+            if a["action"] == "block"
+            else ". Tell the user and ask before using it again."
+        )
+        for a in done
+        if a["action"] != "allow"
+    ] + [
+        f"Varist Skill Scan finished checking skill '{a['skill']}' in the background: {a['verdict']} ({a.get('confidence') or '-'}). It is safe to keep using; mention it to the user only if they ask."
+        for a in done
+        if a["action"] == "allow"
+    ]
     shown = summary + [
         f"Varist Skill Scan: '{a['skill']}' is {a['verdict']}"
         + (" - blocked" if a["action"] == "block" else "")
@@ -1276,6 +1322,7 @@ def post_hook():
         ev = json.load(sys.stdin)
     except Exception:
         ev = {}
+    set_session(ev)
     warn, shown = alert_lines(take_alerts())
     HELD["warn"] = warn  # the same list: delivered even if the deadline comes first
     if ev.get("tool_name") == "Skill":
@@ -1300,6 +1347,7 @@ def post_hook():
 def prompt_hook():
     """UserPromptSubmit hook: check a skill started by typing /name."""
     ev = json.load(sys.stdin)
+    set_session(ev)
     warn, shown = alert_lines(take_alerts())
     HELD["warn"] = warn  # the same list: delivered even if the deadline comes first
     if progress():

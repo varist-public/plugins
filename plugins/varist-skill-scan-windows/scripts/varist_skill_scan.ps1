@@ -63,6 +63,10 @@ $CACHE = Join-Path $DIR 'verdicts.json'
 $LOG = Join-Path $DIR 'audit.log'
 $PENDING = Join-Path $DIR 'pending.json'
 $ALERTS = Join-Path $DIR 'alerts.json'
+# The Claude Code session a hook runs for, from its event. Workers a hook starts inherit it,
+# so a background result is told in the session that started the check, not in another one.
+$SESSION = "$env:VARIST_SKILL_SCAN_SESSION"
+$ALERT_TTL = 86400  # how long a background result waits for the session that started its check
 $LOCK = Join-Path $DIR 'worker.lock'
 $BASELINE = Join-Path $DIR 'baseline.json'
 $WORKER_LOG = Join-Path $DIR 'worker.log'
@@ -229,6 +233,19 @@ function Read-Event {
     $ev = ConvertTo-Hash ([Console]::In.ReadToEnd() | ConvertFrom-Json)
     if ($ev -isnot [hashtable]) { throw 'The hook event is not a JSON object.' }
     return $ev
+}
+function Set-Session($ev) {
+    # Take the session from a hook's event and pass it on to any worker started next.
+    $s = $ev.session_id
+    if ($s -is [string] -and $s -cmatch '^[A-Za-z0-9_-]{1,128}$') {
+        $script:SESSION = $s
+        $env:VARIST_SKILL_SCAN_SESSION = $s
+    }
+}
+function For-Session($entry) {
+    # What a queued background result carries, so only its own session tells it.
+    if ($SESSION) { $entry.session = $SESSION; $entry.t = Now }
+    return $entry
 }
 function Append-Line($f, $line) { Ensure-Dir; Retry-File { [IO.File]::AppendAllText($f, $line + "`r`n", [Text.UTF8Encoding]::new($false)) } }
 function Worker-Log($line) { try { Append-Line $WORKER_LOG $line } catch {} }
@@ -723,7 +740,7 @@ function Alert($r, [bool]$quiet = $false) {
     # A background scan finished: queue the result for the next prompt and show a notification.
     if (@('block', 'ask', 'allow') -notcontains $r.action -or ($quiet -and $r.action -eq 'allow')) { return }
     $a = Load-Json $ALERTS
-    $a[$r.sha256] = @{ skill = $r.skill; engine = $r.engine; verdict = $r.verdict; confidence = $r.confidence; action = $r.action }
+    $a[$r.sha256] = For-Session @{ skill = $r.skill; engine = $r.engine; verdict = $r.verdict; confidence = $r.confidence; action = $r.action }
     Save-Json $ALERTS $a
     if (-not $quiet) {
         $tail = @{ block = ' It is now blocked.'; ask = ' Check before using it again.'; allow = ' Safe to use.' }[$r.action]
@@ -786,7 +803,7 @@ function Scan-New($paths, [bool]$announce = $true, [bool]$echo = $false) {
         $text = "Varist checked $($rs.Count) skill(s)/plugin(s) in the background: $($n.allow) clean"
         if ($n.block) { $text += ", $($n.block) blocked" }
         if ($n.ask) { $text += ", $($n.ask) need a look" }
-        if ($rs.Count -gt $known) { $text += ", $($rs.Count - $known) could not be checked" }
+        if ($rs.Count -gt $known) { $text += ", $($rs.Count - $known) could not be checked (say 'scan my skills' to try again)" }
         $bad = @($rs | Where-Object { @('ask', 'block') -contains $_.action } | ForEach-Object { "$($_.skill): $($_.verdict)" })
         if ($bad.Count) { $text += ' (' + ($bad -join '; ') + ')' }
         Toast $text ([bool]($n.block -or $n.ask))
@@ -795,7 +812,11 @@ function Scan-New($paths, [bool]$announce = $true, [bool]$echo = $false) {
             $text += '. Clean: ' + (($names | Select-Object -First 30) -join ', ')
             if ($names.Count -gt 30) { $text += " and $($names.Count - 30) more (full list in audit.log)" }
         }
-        if ($announce) { $a = Load-Json $ALERTS; $a['summary'] = @{ summary = $text }; Save-Json $ALERTS $a }
+        if ($announce) {
+            $a = Load-Json $ALERTS
+            $a[$(if ($SESSION) { "summary:$SESSION" } else { 'summary' })] = For-Session @{ summary = $text }
+            Save-Json $ALERTS $a
+        }
         return $text
     } finally {
         Remove-Item -LiteralPath $LOCK -Force -ErrorAction SilentlyContinue
@@ -814,9 +835,22 @@ function Progress {
     return ''
 }
 function Take-Alerts {
+    # The background results to tell in this session: its own, those that name no session,
+    # and any that need action (a skill blocked or to ask about is told at once, in
+    # whichever session runs a hook first). Another session's other results stay for it,
+    # for up to $ALERT_TTL seconds.
     $a = Load-Json $ALERTS
-    if ($a.Count) { Remove-Item -LiteralPath $ALERTS -Force -ErrorAction SilentlyContinue }
-    return , @($a.Values)
+    if (-not $a.Count) { return , @() }
+    $mine = [Collections.Generic.List[object]]::new(); $keep = @{}; $now = Now
+    foreach ($k in @($a.Keys)) {
+        $v = $a[$k]
+        $s = if ($v -is [hashtable]) { "$($v.session)" } else { '' }
+        if (-not $SESSION -or -not $s -or $s -ceq $SESSION -or ($v -is [hashtable] -and @('block', 'ask') -contains "$($v.action)")) { $mine.Add($v); continue }
+        try { $t = [double]$v.t } catch { $t = 0.0 }
+        if ($now - $t -lt $ALERT_TTL) { $keep[$k] = $v }
+    }
+    if ($keep.Count) { Save-Json $ALERTS $keep } else { Remove-Item -LiteralPath $ALERTS -Force -ErrorAction SilentlyContinue }
+    return , @($mine)
 }
 
 # ---------- hooks ----------
@@ -829,7 +863,9 @@ function Alert-Lines($done) {
     $done = @($done | Where-Object { $_ -is [hashtable] })
     $summary = @($done | Where-Object { $_.ContainsKey('summary') } | ForEach-Object { $_.summary })
     $done = @($done | Where-Object { -not $_.ContainsKey('summary') } | ForEach-Object { Tidy $_ })  # saved by older versions too
-    $warn = @($summary | ForEach-Object { "$_. Tell the user this result in one line." })
+    # The summary of a bulk check is a status line for the user: Claude is not asked to
+    # repeat it. A result that needs action is still passed to Claude, below.
+    $warn = @()
     foreach ($a in $done) {
         if ($a.action -eq 'allow') { continue }
         $warn += "Varist Skill Scan finished checking skill '$($a.skill)' in the background: $($a.verdict)" + $(if ($a.action -eq 'block') { '. It is now blocked; stop using or following it at once, and tell the user.' } else { '. Tell the user and ask before using it again.' })
@@ -844,6 +880,7 @@ function Alert-Lines($done) {
 function Post-Hook {
     # PostToolUse (Skill): give Claude the verdict, and deliver background results during a long turn.
     try { $ev = Read-Event } catch { $ev = @{} }  # runs after the tool: an unreadable event stops nothing
+    Set-Session $ev
     $l = Alert-Lines (Take-Alerts)
     $warn = @($l.warn); $shown = @($l.shown)
     $n = Safe-Name $ev.tool_input.skill
@@ -861,6 +898,7 @@ function Post-Hook {
 }
 function Hook {
     $ev = Read-Event
+    Set-Session $ev
     if ($ev.tool_name -ne 'Skill') { exit 0 }
     $n = "$($ev.tool_input.skill)"
     $found = @(Find-Skill $n)
@@ -906,7 +944,7 @@ function Hook {
 }
 
 function Session-Start {
-    try { $null = Read-Event } catch {}  # the event is not used
+    try { Set-Session (Read-Event) } catch {}  # only the session is used
     Ensure-Dir
     $nokey = -not (Has-Key)
     $verdicts = Load-Json $CACHE
@@ -947,6 +985,7 @@ function Session-Start {
 
 function Prompt-Hook {
     $ev = Read-Event
+    Set-Session $ev
     $l = Alert-Lines (Take-Alerts)
     $warn = @($l.warn); $shown = @($l.shown)
     $prog = Progress; if ($prog) { $shown += $prog }
