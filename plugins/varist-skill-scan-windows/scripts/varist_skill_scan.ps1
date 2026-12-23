@@ -841,8 +841,7 @@ function Take-Alerts {
     # for up to $ALERT_TTL seconds.
     if (-not (Test-Path -LiteralPath $ALERTS)) { return , @() }
     $mine = [Collections.Generic.List[object]]::new(); $now = Now
-    # If the change cannot be saved, these are told now and again next time.
-    $null = Edit-State $ALERTS {
+    $take = {
         param($queued)
         foreach ($k in @($queued.Keys)) {
             $v = $queued[$k]
@@ -852,6 +851,9 @@ function Take-Alerts {
             if ($now - $t -ge $ALERT_TTL) { $queued.Remove($k) }
         }
     }
+    # What cannot be cleared from the file is told now and again next time: a result such
+    # as "it is now blocked" must not wait for a lock or a save that keeps failing.
+    if (-not (Edit-State $ALERTS $take) -and -not $mine.Count) { & $take (Load-Json $ALERTS) | Out-Null }
     return , @($mine)
 }
 
@@ -888,8 +890,10 @@ function Post-Hook {
     $n = Safe-Name $ev.tool_input.skill
     $notes = Load-Json $TOLD
     if ($n -and $notes.ContainsKey($n)) {
-        $warn = @($notes[$n]) + $warn
-        $null = Edit-State $TOLD { param($left) $left.Remove($n) }
+        # The note as it is once locked: a newer one may have replaced it.
+        $taken = [Collections.Generic.List[object]]::new()
+        $null = Edit-State $TOLD { param($left) if ($left.ContainsKey($n)) { $taken.Add($left[$n]); $left.Remove($n) } }
+        $warn = @($(if ($taken.Count) { $taken[0] } else { $notes[$n] })) + $warn
     }
     $out = @{}
     if ($shown.Count) { $out.systemMessage = ($shown -join (' ' + [char]0x00B7 + ' ')) }

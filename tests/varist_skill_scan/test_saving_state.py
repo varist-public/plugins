@@ -13,7 +13,7 @@ from types import ModuleType, SimpleNamespace
 from typing import Any
 
 import pytest
-from hook_runner import LOAD, SCRIPT, load_script
+from hook_runner import LOAD, SCRIPT, load_script, reply, run
 
 
 class Api:
@@ -165,3 +165,48 @@ def test_a_held_lock_is_given_up_on(
         assert vss._edit(told, lambda d: d.update(x="a note")) is False
 
     assert vss._edit(told, lambda d: d.update(x="a note")) is True
+
+
+BLOCKED = {"skill": "pdf", "verdict": "malicious", "action": "block"}
+
+
+@pytest.mark.parametrize("broken", ["lock", "save"])
+def test_a_blocked_skill_is_told_when_the_state_cannot_be_changed(
+    state: Path, vss: ModuleType, monkeypatch: pytest.MonkeyPatch, broken: str
+) -> None:
+    (state / "alerts.json").write_text(json.dumps({"x": BLOCKED}))
+    if broken == "lock":
+        (state / "state.lock").mkdir()
+    else:
+
+        def fail(f: str) -> None:
+            raise PermissionError(f)
+
+        monkeypatch.setattr(vss.os, "remove", fail)
+
+    assert vss.take_alerts() == [BLOCKED]
+    assert "could not save alerts.json" in (state / "worker.log").read_text()
+
+
+def test_a_lock_file_that_cannot_be_written_still_locks(
+    state: Path, vss: ModuleType
+) -> None:
+    """As one left by a scan that was run as root."""
+    (state / "state.lock").touch(mode=0o444)
+
+    vss.tell("pdf", "a note")
+
+    assert entries(state / "told.json") == {"pdf": "a note"}
+
+
+@pytest.mark.parametrize("locks", [True, False])
+def test_a_note_is_passed_to_claude(tmp_path: Path, state: Path, locks: bool) -> None:
+    (state / "told.json").write_text(json.dumps({"pdf": "a note"}))
+    if not locks:
+        (state / "state.lock").mkdir()
+    event = {"tool_name": "Skill", "tool_input": {"skill": "pdf"}}
+
+    out = reply(run("--post", event, state, tmp_path), "PostToolUse")
+
+    assert out["additionalContext"] == "a note"
+    assert (state / "told.json").exists() is not locks

@@ -4,11 +4,12 @@
 BeforeAll {
     . (Join-Path $PSScriptRoot 'HookHelpers.ps1')
 
-    function Invoke-Prompt($Alerts, [string]$Session = 'B') {
+    function Invoke-Prompt($Alerts, [string]$Session = 'B', [switch]$NoLock) {
         # Runs the prompt hook in a session with these queued results. Returns its reply
-        # (empty if none) and the results file.
+        # (empty if none) and the results file. -NoLock: the lock cannot be taken.
         $state = Join-Path $TestDrive ([guid]::NewGuid().ToString())
         New-Item -ItemType Directory -Path $state | Out-Null
+        if ($NoLock) { New-Item -ItemType Directory -Path (Join-Path $state 'state.lock') | Out-Null }
         $file = Join-Path $state 'alerts.json'
         [IO.File]::WriteAllText($file, (ConvertTo-Json $Alerts -Depth 5 -Compress))
         $stdin = if ($Session) { "{`"prompt`":`"hello`",`"session_id`":`"$Session`"}" } else { '{"prompt":"hello"}' }
@@ -43,6 +44,13 @@ Describe 'Background results' {
 
         Get-Context $r.Out | Should -Match 'It is now blocked'
         Test-Path -LiteralPath $r.File | Should -BeFalse
+    }
+
+    It 'tells a result that needs action when the lock cannot be taken' {
+        $r = Invoke-Prompt @{ x = @{ skill = 'pdf'; verdict = 'malicious'; action = 'block'; session = 'A'; t = (Now) } } -NoLock
+
+        Get-Context $r.Out | Should -Match 'It is now blocked'
+        Test-Path -LiteralPath $r.File | Should -BeTrue
     }
 
     It 'tells a result naming no session anywhere: <Case>' -TestCases @(

@@ -414,7 +414,9 @@ def _locked(f):
     """Held while a state file is read, changed and saved, so that threads, workers and
     hooks doing so at the same time do not drop each other's entries. The system lets go
     for a process that stops. Waits up to 5 seconds."""
-    with open(os.path.join(os.path.dirname(f), "state.lock"), "a") as lock:
+    path = os.path.join(os.path.dirname(f), "state.lock")
+    # Opened to read only: a lock file left by a scan run as root still works.
+    with open(os.open(path, os.O_RDONLY | os.O_CREAT, 0o644)) as lock:
         give_up = time.monotonic() + 5
         while fcntl:
             try:
@@ -1331,7 +1333,10 @@ def take_alerts():
             if not fresh:
                 del a[k]
 
-    _edit(ALERTS, take)  # not saved, they are told now and again next time
+    # What cannot be cleared from the file is told now and again next time: a result such
+    # as "it is now blocked" must not wait for a lock or a save that keeps failing.
+    if not _edit(ALERTS, take) and not mine:
+        take(_load(ALERTS))
     return mine
 
 
@@ -1390,8 +1395,10 @@ def post_hook():
         n = safe_name((ev.get("tool_input") or {}).get("skill", ""))
         told = _load(TOLD)
         if n in told:
-            warn.insert(0, told[n])
-            _edit(TOLD, lambda t: t.pop(n, None))
+            # The note as it is once locked: a newer one may have replaced it.
+            taken = []
+            _edit(TOLD, lambda t: taken.append(t.pop(n, told[n])))
+            warn.insert(0, taken[0] if taken else told[n])
     out = {}
     if shown:
         out["systemMessage"] = " · ".join(shown)
