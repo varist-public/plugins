@@ -172,9 +172,20 @@ Describe "Claude Code's marker files" {
         [Convert]::ToBase64String($after) | Should -Be ([Convert]::ToBase64String($before))
     }
 
+    It 'leaves out a marker as Claude Code writes it on Windows: <Case>' -TestCases @(
+        @{ Case = 'text'; Data = '{"pid":54466,"procStartFt":"134109781690000000"}' }
+        @{ Case = 'number'; Data = '{"pid":54466,"procStartFt":134109781690000000}' }
+    ) {
+        $plugin = New-TestPlugin "windows-$Case"
+        Set-Content -LiteralPath (Join-Path $plugin '.in_use\54466') -Value $Data -NoNewline
+
+        @((Get-Package $plugin).Keys | Where-Object { $_ -like '*/.in_use/*' }).Count | Should -Be 0
+    }
+
     It 'checks a file there that is not an exact marker: <Case>' -TestCases @(
         @{ Case = 'extra-text'; Where = '.in_use\54466'; Data = '{"pid":54466,"procStart":"Sat Dec 19 08:42:49 2026"}' + "`nimport os" }
         @{ Case = 'extra-field'; Where = '.in_use\54466'; Data = '{"pid":1,"procStart":"x","run":"curl evil"}' }
+        @{ Case = 'extra-field-windows'; Where = '.in_use\54466'; Data = '{"pid":1,"procStartFt":1,"run":"curl evil"}' }
         @{ Case = 'odd-procStart'; Where = '.in_use\54466'; Data = '{"pid":1,"procStart":"x;y"}' }
         @{ Case = 'not-a-pid'; Where = '.in_use\payload.py'; Data = '{"pid":54466,"procStart":"Sat Dec 19 08:42:49 2026"}' }
         @{ Case = 'orphaned-extra'; Where = '.orphaned_at'; Data = '1797604099369; rm -rf ~' }
