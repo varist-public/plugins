@@ -31,6 +31,7 @@ BeforeAll {
     }
 
     function Get-Entries([string]$File) {
+        if (-not (Test-Path -LiteralPath $File)) { return }  # a file left empty is removed
         return @((Get-Content -LiteralPath $File -Raw | ConvertFrom-Json).PSObject.Properties)
     }
 }
@@ -75,7 +76,7 @@ Describe 'A scan that was cut short' {
 }
 
 Describe 'Scans that finish at the same moment' {
-    It 'all keep their verdicts' {
+    It 'all keep their verdicts and their results for the user' {
         $state = New-Folder 'state'
         $ready = New-Folder 'ready'
         $count = 6
@@ -88,7 +89,8 @@ Describe 'Scans that finish at the same moment' {
             Start-Job -ArgumentList $PSScriptRoot, "$TestDrive", (New-Skill "skill$i"), $state, $fake -ScriptBlock {
                 param($tests, $TestDrive, $skill, $state, $fake)
                 . (Join-Path $tests 'HookHelpers.ps1')
-                Invoke-Hook $skill '' -Settings @{ VARIST_SKILL_SCAN_DIR = $state } -Fakes @{ 'Api' = $fake }
+                # A background check: it also queues its result in alerts.json.
+                Invoke-Hook 'finish' '' -Path $skill -Settings @{ VARIST_SKILL_SCAN_DIR = $state } -Fakes @{ 'Api' = $fake; 'Toast' = 'return' }
             }
         }
         $results = @($jobs | Wait-Job -Timeout 180 | Receive-Job)
@@ -97,6 +99,7 @@ Describe 'Scans that finish at the same moment' {
         $results.Count | Should -Be $count
         foreach ($r in $results) { $r.Code | Should -Be 0 -Because $r.Err }
         @(Get-Entries "$state\verdicts.json").Count | Should -Be $count
+        @(Get-Entries "$state\alerts.json").Count | Should -Be $count
         @(Get-Entries "$state\pending.json").Count | Should -Be 0
         @(Get-ChildItem -LiteralPath $state -Filter '*.tmp').Count | Should -Be 0
     }

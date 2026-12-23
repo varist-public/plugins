@@ -2,10 +2,10 @@
 
 $script:ScanScript = (Resolve-Path (Join-Path $PSScriptRoot '..\..\plugins\varist-skill-scan-windows\scripts\varist_skill_scan.ps1')).Path
 
-function Invoke-Hook([string]$Mode, [string]$Stdin, [hashtable]$Fakes = @{}, [hashtable]$Settings = @{}) {
+function Invoke-Hook([string]$Mode, [string]$Stdin, [hashtable]$Fakes = @{}, [hashtable]$Settings = @{}, [string]$Path = '') {
     # Runs one hook in a child Windows PowerShell, as hooks.json does. Each entry in $Fakes
     # replaces the script's function of that name with the given body: an alias wins over
-    # a function of the same name.
+    # a function of the same name. $Path is the skill for a mode that takes one.
     $dir = Join-Path $TestDrive ([guid]::NewGuid().ToString())
     New-Item -ItemType Directory -Path $dir | Out-Null
     $lines = @("`$env:VARIST_SKILL_SCAN_DIR = '$dir'")
@@ -16,7 +16,7 @@ function Invoke-Hook([string]$Mode, [string]$Stdin, [hashtable]$Fakes = @{}, [ha
         $lines += "Set-Alias -Name '$name' -Value Fake-$i -Scope Global"
         $i++
     }
-    $lines += "& '$($script:ScanScript)' '$Mode'"
+    $lines += "& '$($script:ScanScript)' '$Mode'" + $(if ($Path) { " '$Path'" } else { '' })
     $lines += 'exit $LASTEXITCODE'
     return Invoke-Driver $dir $lines $Stdin
 }

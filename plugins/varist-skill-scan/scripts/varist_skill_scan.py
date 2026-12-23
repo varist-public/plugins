@@ -27,6 +27,12 @@ import time
 import urllib.request
 import zipfile
 import uuid
+from contextlib import contextmanager
+
+try:
+    import fcntl
+except ImportError:  # not on Windows, which has its own build
+    fcntl = None
 
 
 STARTED = time.time()
@@ -392,15 +398,73 @@ def _save(f, obj):
         raise
 
 
+def _read(f):
+    """What a state file holds, {} if it is missing or damaged. Raises if it cannot be
+    read, so a caller about to save it does not replace every entry with its own."""
+    try:
+        with open(f) as src:
+            d = json.load(src)
+    except (FileNotFoundError, ValueError, RecursionError):
+        return {}
+    return d if isinstance(d, dict) else {}
+
+
+@contextmanager
+def _locked(f):
+    """Held while a state file is read, changed and saved, so that threads, workers and
+    hooks doing so at the same time do not drop each other's entries. The system lets go
+    for a process that stops. Waits up to 5 seconds."""
+    path = os.path.join(os.path.dirname(f), "state.lock")
+    # Opened to read only: a lock file left by a scan run as root still works.
+    with open(os.open(path, os.O_RDONLY | os.O_CREAT, 0o644)) as lock:
+        give_up = time.monotonic() + 5
+        while fcntl:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if time.monotonic() > give_up:
+                    raise
+                time.sleep(0.02)
+            except OSError:
+                break  # a file system without locks: go on as without one
+        yield
+
+
+def _edit(f, change):
+    """Read a state file, let change() alter its entries, and save it; left empty, the
+    file is removed. Returns whether that worked. A failure is only logged: a check that
+    has its verdict must still answer with it."""
+    try:
+        with _locked(f):
+            d = _read(f)
+            change(d)
+            if d:
+                _save(f, d)
+            elif os.path.exists(f):
+                os.remove(f)
+        return True
+    except Exception as e:
+        _log(f"could not save {os.path.basename(f)}: {type(e).__name__}: {e}")
+        return False
+
+
+def _log(line):
+    """Add a line to worker.log, if that is possible."""
+    try:
+        with open(WORKER_LOG, "a") as log:
+            log.write(line + "\n")
+    except OSError:
+        pass
+
+
 def _load(f, need=()):
     """A state file as a dict, {} if it is missing or unreadable. With need, only the
     entries that are dicts holding those keys: older versions, the preview included, may
     have left other shapes, and a dropped entry is checked again."""
     try:
-        d = json.load(open(f))
+        d = _read(f)
     except Exception:
-        return {}
-    if not isinstance(d, dict):
         return {}
     if not need:
         return d
@@ -428,13 +492,13 @@ def _running():
 
 def _pending(sha, **kw):
     """Update (or with no kw, drop) the pending entry for one skill version."""
-    p = _load(PENDING)
-    if kw:
-        old = p.get(sha)  # an older version may have left another shape here
-        p[sha] = {**(old if isinstance(old, dict) else {}), **kw}
-    elif not p.pop(sha, None):
-        return
-    _save(PENDING, p)
+
+    def change(p):
+        old = p.pop(sha, None)  # an older version may have left another shape here
+        if kw:
+            p[sha] = {**(old if isinstance(old, dict) else {}), **kw}
+
+    _edit(PENDING, change)
 
 
 def scan(path, quiet=False, wait=900, hde_wait=None):
@@ -541,33 +605,34 @@ def scan(path, quiet=False, wait=900, hde_wait=None):
                 "seconds": round(time.time() - t0),
                 "status": g.get("status"),
             }
-        if r["status"] == "succeeded":
-            cache = _cache()  # re-read: other scans may have finished
-            cache[sha] = r
-            _save(CACHE, cache)
-        _pending(sha)
+        # A verdict that was not saved stays pending, so the next check fetches it again.
+        if r["status"] != "succeeded" or _edit(CACHE, lambda c: c.update({sha: r})):
+            _pending(sha)
     r.update(tidy(r))
     r["action"] = POLICY[r["verdict"]]
-    with open(LOG, "a") as f:
-        f.write(
-            json.dumps(
-                {
-                    "t": time.strftime("%F %T"),
-                    **{
-                        k: r.get(k)
-                        for k in (
-                            "skill",
-                            "sha256",
-                            "verdict",
-                            "confidence",
-                            "action",
-                            "cached",
-                        )
-                    },
-                }
+    try:
+        with open(LOG, "a") as f:
+            f.write(
+                json.dumps(
+                    {
+                        "t": time.strftime("%F %T"),
+                        **{
+                            k: r.get(k)
+                            for k in (
+                                "skill",
+                                "sha256",
+                                "verdict",
+                                "confidence",
+                                "action",
+                                "cached",
+                            )
+                        },
+                    }
+                )
+                + "\n"
             )
-            + "\n"
-        )
+    except OSError as e:
+        _log(f"could not write audit.log: {type(e).__name__}: {e}")
     return r
 
 
@@ -753,9 +818,7 @@ def scan_worst(paths):
 def tell(skill, text):
     """Remember a verdict line for the PostToolUse hook, which passes it to Claude
     (PreToolUse messages reach only the user)."""
-    t = _load(TOLD)
-    t[skill] = text
-    _save(TOLD, t)
+    _edit(TOLD, lambda t: t.update({skill: text}))
 
 
 def hook():
@@ -1116,12 +1179,9 @@ def scan_new(paths, announce=True):
                 )
             )
         if announce:
-            a = _load(ALERTS)
-            a[f"summary:{SESSION}" if SESSION else "summary"] = {
-                "summary": text,
-                **_for_session(),
-            }
-            _save(ALERTS, a)
+            name = f"summary:{SESSION}" if SESSION else "summary"
+            entry = {"summary": text, **_for_session()}
+            _edit(ALERTS, lambda a: a.update({name: entry}))
         return text
     finally:
         os.remove(LOCK)
@@ -1211,12 +1271,11 @@ def alert(r, quiet=False):
         quiet and r["action"] == "allow"
     ):
         return
-    a = _load(ALERTS)
-    a[r["sha256"]] = {
+    entry = {
         **{k: r.get(k) for k in ("skill", "engine", "verdict", "confidence", "action")},
         **_for_session(),
     }
-    _save(ALERTS, a)
+    _edit(ALERTS, lambda a: a.update({r["sha256"]: entry}))
     if not quiet:
         msg = (
             f"Skill '{r['skill']}': Varist Skill Scan rated it {r['verdict']}."
@@ -1252,25 +1311,32 @@ def take_alerts():
     session, and any that need action (a skill blocked or to ask about is told at once,
     in whichever session runs a hook first). Another session's other results stay for
     it, for up to ALERT_TTL."""
-    a = _load(ALERTS)
-    if not a:
+    if not os.path.exists(ALERTS):
         return []
-    mine, keep, now = [], {}, time.time()
-    for k, v in a.items():
-        s = v.get("session") if isinstance(v, dict) else None
-        if not SESSION or not s or s == SESSION or v.get("action") in ("block", "ask"):
-            mine.append(v)
-            continue
-        try:
-            fresh = now - float(v.get("t") or 0) < ALERT_TTL
-        except (TypeError, ValueError):
-            fresh = False
-        if fresh:
-            keep[k] = v
-    if keep:
-        _save(ALERTS, keep)
-    else:
-        os.remove(ALERTS)
+    mine, now = [], time.time()
+
+    def take(a):
+        for k, v in list(a.items()):
+            s = v.get("session") if isinstance(v, dict) else None
+            if (
+                not SESSION
+                or not s
+                or s == SESSION
+                or v.get("action") in ("block", "ask")
+            ):
+                mine.append(a.pop(k))
+                continue
+            try:
+                fresh = now - float(v.get("t") or 0) < ALERT_TTL
+            except (TypeError, ValueError):
+                fresh = False
+            if not fresh:
+                del a[k]
+
+    # What cannot be cleared from the file is told now and again next time: a result such
+    # as "it is now blocked" must not wait for a lock or a save that keeps failing.
+    if not _edit(ALERTS, take) and not mine:
+        take(_load(ALERTS))
     return mine
 
 
@@ -1329,8 +1395,10 @@ def post_hook():
         n = safe_name((ev.get("tool_input") or {}).get("skill", ""))
         told = _load(TOLD)
         if n in told:
-            warn.insert(0, told.pop(n))
-            _save(TOLD, told) if told else os.remove(TOLD)
+            # The note as it is once locked: a newer one may have replaced it.
+            taken = []
+            _edit(TOLD, lambda t: taken.append(t.pop(n, told[n])))
+            warn.insert(0, taken[0] if taken else told[n])
     out = {}
     if shown:
         out["systemMessage"] = " · ".join(shown)
