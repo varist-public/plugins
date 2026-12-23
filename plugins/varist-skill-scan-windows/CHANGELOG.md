@@ -18,8 +18,7 @@ may lag behind the macOS one.
 - **A new session does not send every plugin again.** Claude Code's own marker files in
   a plugin folder (`.in_use/` and `.orphaned_at`) are left out of the check, so they no
   longer change a plugin's fingerprint. Only exact markers are left out, at most 32
-  per plugin. A plugin whose folder held markers at its last check is analysed once
-  more after the upgrade.
+  per plugin. Each plugin is analysed once more after the upgrade.
 - **Verdicts are kept.** They were saved to a stray file and never read, so every use of
   a skill sent it again and a finished check was not remembered. The record of checks
   still running had the same fault. Each skill is analysed once more after the upgrade.

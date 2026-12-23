@@ -172,7 +172,7 @@ Describe "Claude Code's marker files" {
         [Convert]::ToBase64String($after) | Should -Be ([Convert]::ToBase64String($before))
     }
 
-    It 'leaves out a marker as Claude Code writes it on Windows: <Case>' -TestCases @(
+    It 'leaves out a marker with the field name used on Windows, its value as <Case>' -TestCases @(
         @{ Case = 'text'; Data = '{"pid":54466,"procStartFt":"134109781690000000"}' }
         @{ Case = 'number'; Data = '{"pid":54466,"procStartFt":134109781690000000}' }
     ) {
@@ -186,6 +186,8 @@ Describe "Claude Code's marker files" {
         @{ Case = 'extra-text'; Where = '.in_use\54466'; Data = '{"pid":54466,"procStart":"Sat Dec 19 08:42:49 2026"}' + "`nimport os" }
         @{ Case = 'extra-field'; Where = '.in_use\54466'; Data = '{"pid":1,"procStart":"x","run":"curl evil"}' }
         @{ Case = 'extra-field-windows'; Where = '.in_use\54466'; Data = '{"pid":1,"procStartFt":1,"run":"curl evil"}' }
+        @{ Case = 'odd-procStartFt'; Where = '.in_use\54466'; Data = '{"pid":1,"procStartFt":1;x}' }
+        @{ Case = 'long-procStartFt'; Where = '.in_use\54466'; Data = '{"pid":1,"procStartFt":123456789012345678901}' }
         @{ Case = 'odd-procStart'; Where = '.in_use\54466'; Data = '{"pid":1,"procStart":"x;y"}' }
         @{ Case = 'not-a-pid'; Where = '.in_use\payload.py'; Data = '{"pid":54466,"procStart":"Sat Dec 19 08:42:49 2026"}' }
         @{ Case = 'orphaned-extra'; Where = '.orphaned_at'; Data = '1797604099369; rm -rf ~' }
