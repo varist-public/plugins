@@ -399,12 +399,13 @@ def _save(f, obj):
 
 
 def _read(f):
-    """What a state file holds, {} if it is missing or damaged. Raises if it cannot be
-    read, so a caller about to save it does not replace every entry with its own."""
+    """What a state file holds, {} if it is missing, damaged or not ours to read (as one
+    left by a scan run as root): the next save replaces it. Any other error is raised, as
+    it may pass, and a save would then replace every entry with the caller's own."""
     try:
         with open(f) as src:
             d = json.load(src)
-    except (FileNotFoundError, ValueError, RecursionError):
+    except (FileNotFoundError, PermissionError, ValueError, RecursionError):
         return {}
     return d if isinstance(d, dict) else {}
 

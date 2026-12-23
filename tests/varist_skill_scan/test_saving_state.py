@@ -4,6 +4,7 @@ verdict that cannot be saved still counts."""
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 import threading
@@ -137,20 +138,38 @@ def test_a_verdict_counts_when_the_audit_log_cannot_be_written(
     assert "could not write audit.log" in (state / "worker.log").read_text()
 
 
-def test_a_file_that_cannot_be_read_is_not_replaced(
+def test_a_file_that_cannot_be_read_just_now_is_not_replaced(
     state: Path, vss: ModuleType, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    saved: list[str] = []
-
-    def unreadable(f: str) -> dict[str, Any]:
-        raise PermissionError(f)
-
-    monkeypatch.setattr(vss, "_read", unreadable)
-    monkeypatch.setattr(vss, "_save", lambda f, d: saved.append(f))
-
     vss.tell("pdf", "a note")
 
-    assert saved == []
+    def fail(*_: object) -> None:
+        raise OSError("input/output error")
+
+    with monkeypatch.context() as m:
+        m.setattr(vss.json, "load", fail)
+        vss.tell("docx", "another note")
+
+    assert entries(state / "told.json") == {"pdf": "a note"}
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root can read every file")
+def test_a_verdict_replaces_a_file_that_is_not_ours_to_read(
+    tmp_path: Path, state: Path, vss: ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """As one left by a scan that was run as root. The verdict must still be there once
+    the record of the running check is too old to continue."""
+    api = Api("malicious")
+    use(api, vss, monkeypatch)
+    skill = str(new_skill(tmp_path, "pdf"))
+    (state / "verdicts.json").write_text("{}")
+    (state / "verdicts.json").chmod(0)
+
+    assert vss.scan(skill, quiet=True)["action"] == "block"
+    (state / "pending.json").unlink(missing_ok=True)
+
+    assert vss.scan(skill, quiet=True, wait=0)["action"] == "block"
+    assert api.uploads == 1
 
 
 def test_a_held_lock_is_given_up_on(
