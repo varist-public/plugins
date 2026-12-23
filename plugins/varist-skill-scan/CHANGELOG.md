@@ -22,6 +22,10 @@ The Windows build does not have these fixes as of this release.
   longer change a plugin's fingerprint. Only exact markers are left out, at most 32
   per plugin. A plugin whose folder held markers at its last check is
   analysed once more after the upgrade.
+- **Checks running at the same time keep each other's results.** Two that finished
+  together could lose a verdict, so that skill was sent again, or a result waiting to be
+  told.
+- **A verdict that cannot be saved** still applies to the skill being checked.
 
 ## 0.3.0 - 2026-12-18
 
