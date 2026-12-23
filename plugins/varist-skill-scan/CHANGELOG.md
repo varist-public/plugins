@@ -5,20 +5,23 @@ ships as two plugins, `varist-skill-scan` (macOS) and
 `varist-skill-scan-windows`, versioned and released separately: the Windows build
 may lag behind the macOS one.
 
-## Unreleased
+## 0.3.1 - 2026-12-23
+
+The Windows build does not have these fixes as of this release.
 
 - **Background results stay in their own session.** A finished background check is
   reported in the session that started it, as a status line, and Claude is no longer
   asked to repeat it in the middle of other work. A skill found unsafe is still
-  reported at once, in whichever session is active. A summary with skills that could not be checked says how
-  to try again.
+  reported at once, in whichever session is active. A summary with skills that could
+  not be checked says how to try again.
 - **Plugin skills get the full analysis.** The uploaded file is named without the colon
   in `plugin:skill` (and other characters Windows does not allow in file names), which
   the full analysis refused, so plugin skills came back "unknown" instead of a verdict.
 - **A new session does not send every plugin again.** Claude Code's own marker files in
   a plugin folder (`.in_use/` and `.orphaned_at`) are left out of the check, so they no
   longer change a plugin's fingerprint. Only exact markers are left out, at most 32
-  per plugin. Each plugin is analysed once more after the upgrade.
+  per plugin. A plugin whose folder held markers at its last check is
+  analysed once more after the upgrade.
 
 ## 0.3.0 - 2026-12-18
 

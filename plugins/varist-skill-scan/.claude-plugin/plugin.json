@@ -1,6 +1,6 @@
 {
   "name": "varist-skill-scan",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "Varist Skill Scan: checks every agent skill and plugin for malware when Claude Code first uses it. Malicious skills are blocked, suspicious ones ask first, clean ones run. Known threats are stopped in seconds; the full analysis finishes in the background, or before first use in strict mode. Checks new or changed skills at session start; say \"scan my skills\" to check everything installed. Needs Python 3.9 or later and a Varist API key, asked for at install and kept in Claude Code's secure store.",
   "author": {
     "name": "Varist"
