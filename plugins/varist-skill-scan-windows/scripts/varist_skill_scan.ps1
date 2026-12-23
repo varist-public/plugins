@@ -291,10 +291,11 @@ function Is-ClaudeMarker($it, [string]$top) {
     # running session, and .orphaned_at once the install is replaced. Packed, they would
     # change a plugin's hash with every new session, so each would be analysed again.
     # Only an exact match at the top of the folder being packed is left out, so nothing
-    # else can hide there.
+    # else can hide there. The start time is named procStartFt on Windows, procStart
+    # elsewhere.
     $dir = [IO.Path]::GetDirectoryName($it.FullName)
     if ($dir -eq $top -and $it.Name -ceq '.orphaned_at') { $re = '^[0-9]{10,16}\s*$'; $cap = 32 }
-    elseif ($dir -eq (Join-Path $top '.in_use') -and $it.Name -cmatch '^[0-9]+$') { $re = '^\{"pid":[0-9]{1,10},"procStart":"[A-Za-z0-9 :.+-]{1,40}"\}\s*$'; $cap = 256 }
+    elseif ($dir -eq (Join-Path $top '.in_use') -and $it.Name -cmatch '^[0-9]+$') { $re = '^\{"pid":[0-9]{1,10},"procStart(?:Ft)?":(?:"[A-Za-z0-9 :.+-]{1,40}"|[0-9]{1,20})\}\s*$'; $cap = 256 }
     else { return $false }
     if ($it.Length -gt $cap) { return $false }
     try { $text = [Text.Encoding]::ASCII.GetString((Read-Capped $it.FullName $cap)) } catch { return $false }
