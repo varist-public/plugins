@@ -387,14 +387,15 @@ function Submit([byte[]]$data, $name) {
 }
 
 function Edit-State($f, [scriptblock]$change) {
-    # Read a state file, let $change alter its entries, and save it. Returns whether that
-    # worked. A failure is only logged: a check that has its verdict must still answer with it.
+    # Read a state file, let $change alter its entries, and save it; left empty, the file is
+    # removed. Returns whether that worked. A failure is only logged: a check that has its
+    # verdict must still answer with it.
     try {
         $held = Lock-State
         try {
             $all = Read-State $f
             & $change $all | Out-Null
-            Save-Json $f $all
+            if ($all.Count) { Save-Json $f $all } else { Retry-File { [IO.File]::Delete($f) } }
         } finally { $held.Dispose() }
         return $true
     } catch {
@@ -739,9 +740,8 @@ function Toast($msg, [bool]$alarm = $false) {
 function Alert($r, [bool]$quiet = $false) {
     # A background scan finished: queue the result for the next prompt and show a notification.
     if (@('block', 'ask', 'allow') -notcontains $r.action -or ($quiet -and $r.action -eq 'allow')) { return }
-    $a = Load-Json $ALERTS
-    $a[$r.sha256] = For-Session @{ skill = $r.skill; engine = $r.engine; verdict = $r.verdict; confidence = $r.confidence; action = $r.action }
-    Save-Json $ALERTS $a
+    $entry = For-Session @{ skill = $r.skill; engine = $r.engine; verdict = $r.verdict; confidence = $r.confidence; action = $r.action }
+    $null = Edit-State $ALERTS { param($queued) $queued[$r.sha256] = $entry }
     if (-not $quiet) {
         $tail = @{ block = ' It is now blocked.'; ask = ' Check before using it again.'; allow = ' Safe to use.' }[$r.action]
         Toast "Skill '$($r.skill)': Varist Skill Scan rated it $($r.verdict).$tail" ($r.action -ne 'allow')
@@ -813,9 +813,9 @@ function Scan-New($paths, [bool]$announce = $true, [bool]$echo = $false) {
             if ($names.Count -gt 30) { $text += " and $($names.Count - 30) more (full list in audit.log)" }
         }
         if ($announce) {
-            $a = Load-Json $ALERTS
-            $a[$(if ($SESSION) { "summary:$SESSION" } else { 'summary' })] = For-Session @{ summary = $text }
-            Save-Json $ALERTS $a
+            $name = if ($SESSION) { "summary:$SESSION" } else { 'summary' }
+            $entry = For-Session @{ summary = $text }
+            $null = Edit-State $ALERTS { param($queued) $queued[$name] = $entry }
         }
         return $text
     } finally {
@@ -839,24 +839,26 @@ function Take-Alerts {
     # and any that need action (a skill blocked or to ask about is told at once, in
     # whichever session runs a hook first). Another session's other results stay for it,
     # for up to $ALERT_TTL seconds.
-    $a = Load-Json $ALERTS
-    if (-not $a.Count) { return , @() }
-    $mine = [Collections.Generic.List[object]]::new(); $keep = @{}; $now = Now
-    foreach ($k in @($a.Keys)) {
-        $v = $a[$k]
-        $s = if ($v -is [hashtable]) { "$($v.session)" } else { '' }
-        if (-not $SESSION -or -not $s -or $s -ceq $SESSION -or ($v -is [hashtable] -and @('block', 'ask') -contains "$($v.action)")) { $mine.Add($v); continue }
-        try { $t = [double]$v.t } catch { $t = 0.0 }
-        if ($now - $t -lt $ALERT_TTL) { $keep[$k] = $v }
+    if (-not (Test-Path -LiteralPath $ALERTS)) { return , @() }
+    $mine = [Collections.Generic.List[object]]::new(); $now = Now
+    # If the change cannot be saved, these are told now and again next time.
+    $null = Edit-State $ALERTS {
+        param($queued)
+        foreach ($k in @($queued.Keys)) {
+            $v = $queued[$k]
+            $s = if ($v -is [hashtable]) { "$($v.session)" } else { '' }
+            if (-not $SESSION -or -not $s -or $s -ceq $SESSION -or ($v -is [hashtable] -and @('block', 'ask') -contains "$($v.action)")) { $mine.Add($v); $queued.Remove($k); continue }
+            try { $t = [double]$v.t } catch { $t = 0.0 }
+            if ($now - $t -ge $ALERT_TTL) { $queued.Remove($k) }
+        }
     }
-    if ($keep.Count) { Save-Json $ALERTS $keep } else { Remove-Item -LiteralPath $ALERTS -Force -ErrorAction SilentlyContinue }
     return , @($mine)
 }
 
 # ---------- hooks ----------
 function Tell($skill, $text) {
     # PreToolUse messages reach only the user; the PostToolUse hook passes this line to Claude.
-    $t = Load-Json $TOLD; $t[$skill] = $text; Save-Json $TOLD $t
+    $null = Edit-State $TOLD { param($notes) $notes[$skill] = $text }
 }
 function Alert-Lines($done) {
     # An empty array comes back from a function as $null, which a pipe would pass on as one item.
@@ -887,8 +889,7 @@ function Post-Hook {
     $notes = Load-Json $TOLD
     if ($n -and $notes.ContainsKey($n)) {
         $warn = @($notes[$n]) + $warn
-        $notes.Remove($n)
-        if ($notes.Count) { Save-Json $TOLD $notes } else { Remove-Item -LiteralPath $TOLD -Force -ErrorAction SilentlyContinue }
+        $null = Edit-State $TOLD { param($left) $left.Remove($n) }
     }
     $out = @{}
     if ($shown.Count) { $out.systemMessage = ($shown -join (' ' + [char]0x00B7 + ' ')) }

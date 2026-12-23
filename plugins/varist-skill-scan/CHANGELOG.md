@@ -19,6 +19,10 @@ may lag behind the macOS one.
   a plugin folder (`.in_use/` and `.orphaned_at`) are left out of the check, so they no
   longer change a plugin's fingerprint. Only exact markers are left out, at most 32
   per plugin. Each plugin is analysed once more after the upgrade.
+- **Checks running at the same time keep each other's results.** Two that finished
+  together could lose a verdict, so that skill was sent again, or a result waiting to be
+  told.
+- **A verdict that cannot be saved** still applies to the skill being checked.
 
 ## 0.3.0 - 2026-12-18
 
