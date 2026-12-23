@@ -432,20 +432,27 @@ def _locked(f):
 
 
 def _edit(f, change):
-    """Read a state file, let change() alter its entries, and save it; left empty, the
+    """Read a state file, let change() alter its entries, and save it; once emptied, the
     file is removed. Returns whether that worked. A failure is only logged: a check that
     has its verdict must still answer with it."""
+    name = os.path.basename(f)
     try:
         with _locked(f):
-            d = _read(f)
+            try:
+                d, ours = _read(f), True
+            except PermissionError:  # as one left by a scan run as root: it stays so
+                d, ours = {}, False
+            had = bool(d)
             change(d)
             if d:
+                if not ours:
+                    _log(f"replacing {name}: no permission to read it")
                 _save(f, d)
-            elif os.path.exists(f):
+            elif had:
                 os.remove(f)
         return True
     except Exception as e:
-        _log(f"could not save {os.path.basename(f)}: {type(e).__name__}: {e}")
+        _log(f"could not save {name}: {type(e).__name__}: {e}")
         return False
 
 
