@@ -170,6 +170,21 @@ def test_a_verdict_replaces_a_file_that_is_not_ours_to_read(
 
     assert vss.scan(skill, quiet=True, wait=0)["action"] == "block"
     assert api.uploads == 1
+    assert "replacing verdicts.json" in (state / "worker.log").read_text()
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root can read every file")
+def test_looking_for_results_keeps_a_file_that_is_not_ours_to_read(
+    state: Path, vss: ModuleType
+) -> None:
+    alerts = state / "alerts.json"
+    alerts.write_text(json.dumps({"x": BLOCKED}))
+    alerts.chmod(0)
+
+    assert vss.take_alerts() == []
+
+    alerts.chmod(0o600)
+    assert entries(alerts) == {"x": BLOCKED}
 
 
 def test_a_held_lock_is_given_up_on(
